@@ -3,8 +3,7 @@ import { BrowserModule } from '@angular/platform-browser';
 import { RouterModule } from '@angular/router';
 
 import { AppComponent } from './app.component';
-import { GenerativeModule } from './components/generative/generative.module';
-import { MainCanvasModule } from './components/generative/mainCanvas/main-canvas/main-canvas.module';
+import { PifiveModule } from './components/pifive/pifive.module';
 
 @NgModule({
   declarations: [
@@ -13,8 +12,7 @@ import { MainCanvasModule } from './components/generative/mainCanvas/main-canvas
   imports: [
     BrowserModule,
     RouterModule,
-    GenerativeModule,
-    MainCanvasModule
+    PifiveModule
   ],
   providers: [],
   bootstrap: [AppComponent]
