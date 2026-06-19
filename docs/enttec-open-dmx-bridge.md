@@ -107,18 +107,18 @@ Mode 1 is not recommended for smooth animation. RGB and HSV crossfades were visi
 
 ## Safety rule
 
-Do not leave tests at full intensity. Use 3% intensity for idle and low-risk tests.
+Do not leave tests at full intensity. After tests, return fixtures to a visible safe ready state: Mode 6 pulsing amber at 1% intensity.
 
-For normalized OSC mappings:
+Use:
 
-```text
-intensity = 0.03
+```sh
+pnpm send:mode6:sync 127.0.0.1 9000 pulsing 0.01
 ```
 
 For raw DMX:
 
 ```text
-channel value ~= 8
+channel value ~= 3
 ```
 
 ## Portability target

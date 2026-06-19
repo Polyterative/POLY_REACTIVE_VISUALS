@@ -88,10 +88,10 @@ Important lesson: sending fixture 1 and fixture 2 in separate OSC messages can d
 
 ## Safety rule
 
-After tests, return fixtures to a safe low level rather than leaving them at full output. Use 3% intensity for idle/testing:
+After tests, return fixtures to a visible safe ready state rather than leaving them at full output or fully blacked out. Use Mode 6 pulsing amber at 1% intensity:
 
 ```sh
-pnpm send:scene 127.0.0.1 9000 1 idle
+pnpm send:mode6:sync 127.0.0.1 9000 pulsing 0.01
 ```
 
-For raw DMX, 3% intensity corresponds to approximately DMX value `8`.
+For raw DMX, 1% intensity corresponds to approximately DMX value `3`.

@@ -3,7 +3,7 @@ const osc = require('node-osc');
 const host = process.argv[2] || '127.0.0.1';
 const port = Number(process.argv[3] || 9000);
 const effect = process.argv[4] || 'pulsing';
-const intensity = Number(process.argv[5] || 0.03);
+const intensity = Number(process.argv[5] || 0.01);
 
 const effects = {
   paparazzi: 0,

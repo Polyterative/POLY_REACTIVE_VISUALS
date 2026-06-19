@@ -15,7 +15,8 @@
     "send:scene": "node scripts/send-scene.js",
     "send:fade": "node scripts/send-fade.js",
     "send:mode6": "node scripts/send-mode6-fx.js",
-    "send:mode6:sync": "node scripts/send-mode6-sync.js"
+    "send:mode6:sync": "node scripts/send-mode6-sync.js",
+    "send:mode6:sequence": "node scripts/send-mode6-sequence.js"
   },
   "packageManager": "pnpm@11.6.0",
   "dependencies": {

@@ -25,7 +25,7 @@ Current fixture layout:
 | PT2c 1 | `001` | `1-7` | Mode 6 System FX |
 | PT2c 2 | `008` | `8-14` | Mode 6 System FX |
 
-Keep test intensity low. The scripts use `0.03` / 3% for safe tests by default.
+Keep test intensity low. The preferred ready/idle state is pulsing amber at `0.01` / 1%, so the fixtures show that DMX is alive without being bright.
 
 ## Install
 
@@ -68,7 +68,7 @@ This starts an OSC server on `127.0.0.1:9000` and a native FTDI DMX sender at 30
 Send synchronized pulsing FX to both fixtures:
 
 ```sh
-pnpm send:mode6:sync 127.0.0.1 9000 pulsing 0.03
+pnpm send:mode6:sync 127.0.0.1 9000 pulsing 0.01
 ```
 
 Other available presets:
@@ -76,6 +76,7 @@ Other available presets:
 ```sh
 pnpm send:mode6:sync 127.0.0.1 9000 fire 0.03
 pnpm send:mode6:sync 127.0.0.1 9000 partyLights 0.03
+pnpm send:mode6:sequence 127.0.0.1 9000 3000 0.03 0.01
 ```
 
 Send one fixture only:
