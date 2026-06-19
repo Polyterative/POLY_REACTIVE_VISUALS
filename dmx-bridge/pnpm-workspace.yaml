@@ -1,4 +1,6 @@
 allowBuilds:
   '@serialport/bindings-cpp': true
+  abletonlink: true
 onlyBuiltDependencies:
   - '@serialport/bindings-cpp'
+  - abletonlink

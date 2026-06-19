@@ -107,7 +107,7 @@ Mode 1 is not recommended for smooth animation. RGB and HSV crossfades were visi
 
 ## Safety rule
 
-Do not leave tests at full intensity. After tests, return fixtures to a visible safe ready state: Mode 6 pulsing amber at 1% intensity.
+Do not leave tests at full intensity. After tests, return fixtures to a visible safe ready state: Mode 6 pulsing white at 1% intensity.
 
 Use:
 

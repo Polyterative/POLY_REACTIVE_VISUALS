@@ -37,6 +37,16 @@
         "fxParam3": 6,
         "fxParam4": 7
       }
+    },
+    "pt2c_3": {
+      "baseChannel": 15,
+      "profile": "amaran_pt_mode_5_hsi_6ch",
+      "channels": {
+        "intensity": 1,
+        "hue": 2,
+        "saturation": 3,
+        "strobe": 6
+      }
     }
   },
   "profiles": {
@@ -83,7 +93,15 @@
     },
     "amaran_pt_mode_5_hsi_6ch": {
       "name": "Mode 5: HSI",
-      "channels": 6
+      "channels": 6,
+      "layout": {
+        "1": "Intensity 0-100%",
+        "2": "Hue 1-360 degrees",
+        "3": "Saturation 0-100%",
+        "4": "Reserved",
+        "5": "Reserved",
+        "6": "Strobe, 0-19 no effect, 20-255 1Hz-25Hz"
+      }
     }
   },
   "mappings": {

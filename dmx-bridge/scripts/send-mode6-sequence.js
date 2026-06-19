@@ -15,9 +15,9 @@ const dmxIntensity = toDmxIntensity(intensity);
 
 const sequence = [
   {
-    name: 'pulsing-amber',
+    name: 'pulsing-white',
     select: 55,
-    params: [10, 24, 255, 20],
+    params: [0, 128, 128, 20],
   },
   {
     name: 'fire-natural',

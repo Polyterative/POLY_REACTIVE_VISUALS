@@ -6,6 +6,24 @@ const OpenDmxRaw = require('./open-dmx-raw');
 const OpenDmxFtdiDriver = require('./open-dmx-ftdi-driver');
 
 const DEFAULT_CONFIG_PATH = path.join(__dirname, '..', 'config.example.json');
+const READY_PRESET = {
+  name: 'pulsing-white',
+  intensity: 3,
+  run: 0,
+  select: 55,
+  params: [0, 128, 128, 20],
+};
+const MODE_6_EFFECTS = [
+  [0, 'Paparazzi'],
+  [10, 'Lightning'],
+  [20, 'TV'],
+  [30, 'Fire'],
+  [40, 'Faulty bulb'],
+  [50, 'Pulsing'],
+  [60, 'Cop car'],
+  [70, 'Party lights'],
+  [80, 'Fireworks'],
+];
 
 function parseArgs(argv) {
   const args = {
@@ -23,6 +41,15 @@ function parseArgs(argv) {
     }
 
     const key = arg.slice(2);
+    if (key === 'ui') {
+      args.ui = true;
+      continue;
+    }
+    if (key === 'no-ui') {
+      args.ui = false;
+      continue;
+    }
+
     const value = argv[i + 1];
     if (!value || value.startsWith('--')) {
       throw new Error(`Missing value for --${key}`);
@@ -33,6 +60,119 @@ function parseArgs(argv) {
   }
 
   return args;
+}
+
+class TerminalDashboard {
+  constructor(enabled) {
+    this.enabled = enabled;
+    this.lines = [];
+    this.state = {};
+    this.commandHandler = null;
+    this.renderTimer = null;
+    this.render = this.render.bind(this);
+  }
+
+  start(initialState, commandHandler) {
+    this.state = { ...initialState };
+    this.commandHandler = commandHandler;
+
+    if (!this.enabled) {
+      return;
+    }
+
+    process.stdin.setEncoding('utf8');
+    if (process.stdin.isTTY) {
+      process.stdin.setRawMode(true);
+    }
+    process.stdin.resume();
+    process.stdin.on('data', (data) => {
+      const key = data.toString();
+      if (key === '\u0003') {
+        this.commandHandler('quit');
+        return;
+      }
+
+      const commands = {
+        q: 'quit',
+        r: 'restart',
+        i: 'ready',
+        b: 'blackout',
+        h: 'help',
+      };
+      const command = commands[key.toLowerCase()];
+      if (command) {
+        this.commandHandler(command);
+      }
+    });
+
+    this.renderTimer = setInterval(this.render, 500);
+    this.render();
+  }
+
+  stop() {
+    if (this.renderTimer) {
+      clearInterval(this.renderTimer);
+    }
+    if (this.enabled && process.stdin.isTTY) {
+      process.stdin.setRawMode(false);
+    }
+    if (this.enabled) {
+      process.stdout.write('\x1b[?25h\x1b[2J\x1b[H');
+    }
+  }
+
+  update(patch) {
+    this.state = { ...this.state, ...patch };
+    this.render();
+  }
+
+  log(message) {
+    const timestamp = new Date().toLocaleTimeString();
+    this.lines.push(`${timestamp} ${message}`);
+    this.lines = this.lines.slice(-8);
+    if (!this.enabled) {
+      console.log(message);
+      return;
+    }
+    this.render();
+  }
+
+  error(message) {
+    this.log(`ERROR: ${message}`);
+  }
+
+  render() {
+    if (!this.enabled) {
+      return;
+    }
+
+    const uptime = Math.floor((Date.now() - this.state.startedAt) / 1000);
+    const fixtureLines = this.state.fixtureLines && this.state.fixtureLines.length
+      ? this.state.fixtureLines
+      : ['No fixture activity yet'];
+    const lines = [
+      'POLY OSC -> DMX bridge',
+      '======================',
+      `OSC:      ${this.state.oscHost}:${this.state.oscPort}`,
+      `DMX:      universe "${this.state.universeName}" / driver "${this.state.driver}"`,
+      `Device:   ${this.state.device || this.state.serial || 'n/a'}`,
+      `FPS:      ${this.state.fps || 'n/a'}     Channels: ${this.state.channels || 'n/a'}`,
+      `Status:   ${this.state.status || 'starting'}     Uptime: ${uptime}s`,
+      '',
+      'Fixtures:',
+      ...fixtureLines,
+      '',
+      'Commands: [i] ready pulsing white 1%  [b] blackout  [r] restart DMX  [q] quit  [h] help',
+      '',
+      `Last OSC: ${this.state.lastAddress || '-'} ${this.state.lastArgs || ''}`,
+      `Last DMX: ${this.state.lastDmx || '-'}`,
+      '',
+      'Log:',
+      ...this.lines,
+    ];
+
+    process.stdout.write(`\x1b[?25l\x1b[2J\x1b[H${lines.join('\n')}\n`);
+  }
 }
 
 function loadConfig(configPath) {
@@ -69,7 +209,7 @@ function getFixtureChannel(config, mapping) {
   return fixture.baseChannel + offset - 1;
 }
 
-function createDmxUniverse(config, overrides) {
+function createDmxUniverse(config, overrides, logger = console) {
   const dmx = new DMX();
   const universeName = config.dmx.universe || 'main';
   const driver = overrides.driver || config.dmx.driver || 'null';
@@ -96,6 +236,8 @@ function createDmxUniverse(config, overrides) {
       serial: overrides.serial || config.dmx.serial,
       fps: overrides.fps || config.dmx.fps,
       channels: overrides.channels || config.dmx.channels,
+      log: (message) => logger.log(message),
+      logError: (message) => logger.error(message),
     });
     return {
       universe: ftdi,
@@ -128,6 +270,82 @@ function createDmxUniverse(config, overrides) {
       dmx.update(universeName, channels);
     },
   };
+}
+
+function getMode6FixtureBases(config) {
+  return Object.values(config.fixtures)
+    .filter((fixture) => fixture.channels.fxRun && fixture.channels.fxSelect)
+    .map((fixture) => fixture.baseChannel);
+}
+
+function buildMode6PresetChannels(config, preset, runValue = preset.run) {
+  const channels = {};
+  for (const base of getMode6FixtureBases(config)) {
+    channels[base] = preset.intensity;
+    channels[base + 1] = runValue;
+    channels[base + 2] = preset.select;
+    channels[base + 3] = preset.params[0];
+    channels[base + 4] = preset.params[1];
+    channels[base + 5] = preset.params[2];
+    channels[base + 6] = preset.params[3];
+  }
+
+  return channels;
+}
+
+function getMode6EffectName(value) {
+  const match = [...MODE_6_EFFECTS].reverse().find(([start]) => value >= start);
+  return match ? match[1] : `FX ${value}`;
+}
+
+function renderBar(value, width = 12) {
+  const filled = Math.round((Math.max(0, Math.min(255, value)) / 255) * width);
+  return `${'#'.repeat(filled)}${'.'.repeat(width - filled)}`;
+}
+
+function dmxHueToDegrees(value) {
+  return Math.max(1, Math.round((Math.max(0, Math.min(255, value)) / 255) * 359) + 1);
+}
+
+function summarizeFixtures(config, dmxState) {
+  return Object.entries(config.fixtures).map(([id, fixture]) => {
+    const base = fixture.baseChannel;
+    const profile = config.profiles[fixture.profile];
+    const label = id.replace('pt2c_', 'PT2c ');
+    const channelRange = profile && profile.channels
+      ? `${base}-${base + profile.channels - 1}`
+      : `${base}+`;
+
+    if (fixture.channels.fxSelect && fixture.channels.fxRun) {
+      const intensity = dmxState[base - 1] || 0;
+      const run = dmxState[base] || 0;
+      const effect = dmxState[base + 1] || 0;
+      const params = [
+        dmxState[base + 2] || 0,
+        dmxState[base + 3] || 0,
+        dmxState[base + 4] || 0,
+        dmxState[base + 5] || 0,
+      ];
+      const percent = Math.round((intensity / 255) * 100);
+      const running = run >= 128 ? 'trigger' : 'loop';
+      return `${label.padEnd(7)} ch ${channelRange.padEnd(5)} ${renderBar(intensity)} ${String(percent).padStart(3)}%  ${getMode6EffectName(effect).padEnd(12)} ${running}  p:${params.join('/')}`;
+    }
+
+    const intensity = dmxState[base - 1] || 0;
+    const percent = Math.round((intensity / 255) * 100);
+    if (fixture.channels.hue && fixture.channels.saturation) {
+      const hue = dmxState[base + fixture.channels.hue - 2] || 0;
+      const saturation = dmxState[base + fixture.channels.saturation - 2] || 0;
+      const saturationPercent = Math.round((saturation / 255) * 100);
+      const strobe = fixture.channels.strobe
+        ? dmxState[base + fixture.channels.strobe - 2] || 0
+        : 0;
+      const strobeText = strobe >= 20 ? `strobe:${strobe}` : 'strobe:off';
+      return `${label.padEnd(7)} ch ${channelRange.padEnd(5)} ${renderBar(intensity)} ${String(percent).padStart(3)}%  HSI hue:${String(dmxHueToDegrees(hue)).padStart(3)}deg sat:${String(saturationPercent).padStart(3)}% ${strobeText}`;
+    }
+
+    return `${label.padEnd(7)} ch ${channelRange.padEnd(5)} ${renderBar(intensity)} ${String(percent).padStart(3)}%  ${fixture.profile}`;
+  });
 }
 
 function handleDirectMessage(dmxOutput, args) {
@@ -263,13 +481,95 @@ function shouldLogMessage(address) {
 function start() {
   const args = parseArgs(process.argv);
   const config = loadConfig(args.config);
-  const dmxOutput = createDmxUniverse(config, args);
   const oscHost = args['osc-host'] || config.osc.host || '127.0.0.1';
   const oscPort = Number(args['osc-port'] || config.osc.port || 9000);
+  const dashboard = new TerminalDashboard(args.ui !== false && process.stdout.isTTY && process.stdin.isTTY);
+  let dmxOutput = createDmxUniverse(config, args, dashboard);
+  const dmxState = new Array(Number(args.channels || config.dmx.channels || 512)).fill(0);
+  let server;
+  let shuttingDown = false;
 
-  const server = new osc.Server(oscPort, oscHost, () => {
-    console.log(`OSC listening on ${oscHost}:${oscPort}`);
-    console.log(`DMX universe "${dmxOutput.universeName}" using driver "${dmxOutput.driver}"`);
+  function applyDmxUpdate(channels, label) {
+    dmxOutput.update(channels);
+    for (const [channel, value] of Object.entries(channels)) {
+      dmxState[Number(channel) - 1] = value;
+    }
+    dashboard.update({
+      status: label || 'running',
+      lastDmx: summarizeChannels(channels),
+      fixtureLines: summarizeFixtures(config, dmxState),
+    });
+  }
+
+  function setReadyState() {
+    const startChannels = buildMode6PresetChannels(config, READY_PRESET, 255);
+    applyDmxUpdate(startChannels, 'setting ready state');
+    setTimeout(() => {
+      if (!shuttingDown) {
+        applyDmxUpdate(buildMode6PresetChannels(config, READY_PRESET, 0), 'ready: pulsing white 1%');
+      }
+    }, 150);
+  }
+
+  function blackout() {
+    const channels = {};
+    for (let channel = 1; channel <= dmxState.length; channel += 1) {
+      channels[channel] = 0;
+    }
+    applyDmxUpdate(channels, 'blackout');
+  }
+
+  function restartDmx() {
+    dashboard.log('Restarting DMX output');
+    if (typeof dmxOutput.close === 'function') {
+      dmxOutput.close();
+    }
+    dmxOutput = createDmxUniverse(config, args, dashboard);
+    const channels = {};
+    dmxState.forEach((value, index) => {
+      if (value) {
+        channels[index + 1] = value;
+      }
+    });
+    if (Object.keys(channels).length) {
+      applyDmxUpdate(channels, 'DMX restarted; state restored');
+    } else {
+      dashboard.update({
+        status: 'DMX restarted',
+        fixtureLines: summarizeFixtures(config, dmxState),
+      });
+    }
+  }
+
+  dashboard.start({
+    startedAt: Date.now(),
+    oscHost,
+    oscPort,
+    universeName: dmxOutput.universeName,
+    driver: dmxOutput.driver,
+    device: args.device || config.dmx.device,
+    serial: args.serial || config.dmx.serial,
+    fps: args.fps || config.dmx.fps,
+    channels: args.channels || config.dmx.channels,
+    status: 'starting',
+  }, (command) => {
+    if (command === 'quit') {
+      shutdown();
+    } else if (command === 'restart') {
+      restartDmx();
+    } else if (command === 'ready') {
+      setReadyState();
+    } else if (command === 'blackout') {
+      blackout();
+    } else if (command === 'help') {
+      dashboard.log('Commands: i=ready, b=blackout, r=restart DMX helper, q=quit');
+    }
+  });
+
+  server = new osc.Server(oscPort, oscHost, () => {
+    dashboard.log(`OSC listening on ${oscHost}:${oscPort}`);
+    dashboard.log(`DMX universe "${dmxOutput.universeName}" using driver "${dmxOutput.driver}"`);
+    dashboard.update({ status: 'running' });
   });
 
   server.on('message', (message) => {
@@ -278,25 +578,36 @@ function start() {
     try {
       const channels = handleMappedMessage(config, address, messageArgs);
       if (!channels) {
-        console.warn(`Ignoring unmapped OSC address: ${address}`);
+        dashboard.log(`Ignoring unmapped OSC address: ${address}`);
         return;
       }
 
-      dmxOutput.update(channels);
+      applyDmxUpdate(channels, 'running');
+      dashboard.update({
+        lastAddress: address,
+        lastArgs: JSON.stringify(messageArgs),
+      });
       if (shouldLogMessage(address)) {
-        console.log(`${address} ${JSON.stringify(messageArgs)} -> ${summarizeChannels(channels)}`);
+        dashboard.log(`${address} ${JSON.stringify(messageArgs)} -> ${summarizeChannels(channels)}`);
       }
     } catch (error) {
-      console.error(`Failed to handle OSC message ${address}: ${error.message}`);
+      dashboard.error(`Failed to handle OSC message ${address}: ${error.message}`);
     }
   });
 
   function shutdown() {
-    console.log('Shutting down DMX bridge');
-    server.close();
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    dashboard.log('Shutting down DMX bridge');
+    if (server) {
+      server.close();
+    }
     if (typeof dmxOutput.close === 'function') {
       dmxOutput.close();
     }
+    dashboard.stop();
     process.exit(0);
   }
 

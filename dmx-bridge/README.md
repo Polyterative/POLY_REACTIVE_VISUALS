@@ -1,6 +1,6 @@
 # OSC to DMX Bridge PoC
 
-Proof of concept command-line bridge for controlling two amaran PT2c fixtures from OSC through an Enttec Open DMX USB interface.
+Proof of concept command-line bridge for controlling amaran PT2c fixtures from OSC through an Enttec Open DMX USB interface.
 
 The working hardware path is:
 
@@ -10,13 +10,14 @@ OSC sender -> Node bridge -> native libftdi helper -> Enttec Open DMX USB -> DMX
 
 ## Current recommendation
 
-Use **amaran PT Mode 6: System FX, 7 channels** for animation tests.
+Use **amaran PT Mode 6: System FX, 7 channels** for internal fixture animation tests, and **Mode 5: HSI, 6 channels** for externally clocked color sequencing.
 
 Reasons:
 
 - Enttec Open DMX USB is stable around 30 Hz, which is limited for custom per-frame animation.
 - PT2c built-in FX are smoother than manually crossfading RGB values over DMX.
-- Two fixtures can be synchronized when both 7-channel blocks are sent in one atomic `/dmx/setmany` update.
+- Two Mode 6 fixtures can be synchronized when both 7-channel blocks are sent in one atomic `/dmx/setmany` update.
+- A third Mode 5 HSI fixture can be driven as a clocked sequencer voice from Ableton Link via OSC.
 
 Current fixture layout:
 
@@ -24,8 +25,9 @@ Current fixture layout:
 |---|---:|---:|---|
 | PT2c 1 | `001` | `1-7` | Mode 6 System FX |
 | PT2c 2 | `008` | `8-14` | Mode 6 System FX |
+| PT2c 3 | `015` | `15-20` | Mode 5 HSI |
 
-Keep test intensity low. The preferred ready/idle state is pulsing amber at `0.01` / 1%, so the fixtures show that DMX is alive without being bright.
+Keep test intensity low. The preferred ready/idle state is pulsing white at `0.01` / 1%, so the fixtures show that DMX is alive without being bright.
 
 ## Install
 
@@ -63,6 +65,24 @@ pnpm start:open-ftdi -- --serial B0011U7V
 
 This starts an OSC server on `127.0.0.1:9000` and a native FTDI DMX sender at 30 FPS.
 
+When started from an interactive terminal, the bridge shows a compact terminal dashboard with OSC host/port, DMX universe, driver, device, status, uptime, recent logs, and a fixture-oriented text view. For Mode 6 fixtures, each fixture line shows the DMX channel block, intensity bar, effect name, run/loop state, and raw FX parameters.
+
+Dashboard keys:
+
+| Key | Action |
+|---|---|
+| `i` | Set both Mode 6 fixtures to the safe ready state: pulsing white at 1% |
+| `b` | Blackout all DMX channels |
+| `r` | Restart the DMX output helper and restore the last non-zero DMX state |
+| `q` | Quit the bridge |
+| `h` | Print the key reference into the dashboard log |
+
+For headless/systemd-style runs or plain logs, disable the dashboard:
+
+```sh
+pnpm start:open-ftdi -- --serial B0011U7V --no-ui
+```
+
 ## Mode 6 commands
 
 Send synchronized pulsing FX to both fixtures:
@@ -87,6 +107,57 @@ pnpm send:mode6 127.0.0.1 9000 2 pulsing 0.03
 ```
 
 For multi-fixture FX, prefer `send:mode6:sync`; it sends fixtures 1 and 2 in one `/dmx/setmany` update so their internal FX engines start together.
+
+## Modular Ableton Link clocking
+
+The bridge stays modular: Ableton Link is not embedded in the DMX output process. Instead, run a separate Link-to-OSC clock process and a separate clocked sequencer.
+
+```text
+Ableton Link network
+  -> scripts/link-clock-to-osc.js
+  -> OSC /clock/step on 127.0.0.1:9101
+  -> scripts/clocked-hsi-sequencer.js
+  -> OSC /dmx/setmany on 127.0.0.1:9000
+  -> DMX bridge
+```
+
+Start the DMX bridge first:
+
+```sh
+pnpm start:open-ftdi -- --serial B0011U7V --fps 30 --no-ui
+```
+
+Then start the clocked HSI sequencer for the third fixture in Mode 5 HSI at address `015`:
+
+```sh
+pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 4 0.20 200 0
+```
+
+In another terminal, start Ableton Link clock output:
+
+```sh
+pnpm clock:link 127.0.0.1 9101 130 4
+```
+
+In Link mode, the clock process behaves as a follower: it enables Link and play-state sync, but does not set `link.bpm`. The `130` argument is only a fallback BPM if the native callback does not provide one. Ableton's Link BPM/phase/play-state are forwarded as OSC.
+
+By default, the sequencer respects Link transport. When Ableton sends `play=off`, the sequencer holds the current light state and does not advance steps. For latency or phase testing independent of transport, append `--ignore-play` to the sequencer command.
+
+For testing without Ableton Link, use the internal fallback clock:
+
+```sh
+pnpm clock:internal
+```
+
+The `/clock/step` OSC payload is:
+
+```text
+/clock/step stepIndex stepCount beat bar bpm playState
+```
+
+`abletonlink` is an optional native dependency. If it fails to load, run `pnpm rebuild abletonlink`; the internal clock mode does not require Link.
+
+Current local finding: the `abletonlink` addon builds, follows Ableton Link BPM/phase, and reports play/stop state on Node.js 24. In this environment it can still abort during shutdown, so treat the Link clock process as a PoC component until the native binding is verified with a stable Node version or patched binding.
 
 ## Safety commands
 

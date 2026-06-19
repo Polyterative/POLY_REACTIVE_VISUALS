@@ -15,13 +15,26 @@
     "send:scene": "node scripts/send-scene.js",
     "send:fade": "node scripts/send-fade.js",
     "send:mode6": "node scripts/send-mode6-fx.js",
+    "send:mode6:raw": "node scripts/send-mode6-raw.js",
     "send:mode6:sync": "node scripts/send-mode6-sync.js",
-    "send:mode6:sequence": "node scripts/send-mode6-sequence.js"
+    "send:mode6:pendulum": "node scripts/send-mode6-pendulum.js",
+    "send:mode6:pendulum:discrete": "node scripts/send-mode6-pendulum-discrete.js",
+    "send:mode6:pendulum:fade": "node scripts/send-mode6-pendulum-fade.js",
+    "send:mode6:stagger": "node scripts/send-mode6-stagger.js",
+    "send:mode6:sequence": "node scripts/send-mode6-sequence.js",
+    "send:static:test": "node scripts/send-static-profile-test.js",
+    "send:static:hsi:random": "node scripts/send-static-hsi-random-sequence.js",
+    "clock:link": "node scripts/link-clock-to-osc.js",
+    "clock:internal": "node scripts/link-clock-to-osc.js 127.0.0.1 9101 130 4 internal",
+    "seq:hsi:clocked": "node scripts/clocked-hsi-sequencer.js"
   },
   "packageManager": "pnpm@11.6.0",
   "dependencies": {
     "dmx": "^0.25.1",
     "node-osc": "^9.1.4",
     "serialport": "13.0.0"
+  },
+  "optionalDependencies": {
+    "abletonlink": "0.2.0-beta.0"
   }
 }

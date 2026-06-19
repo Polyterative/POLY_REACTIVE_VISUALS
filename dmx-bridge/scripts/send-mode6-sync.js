@@ -18,17 +18,53 @@ const effects = {
 };
 
 const presets = {
-  pulsing: {
-    select: effects.pulsing,
-    params: [10, 24, 255, 20],
+  paparazzi: {
+    select: effects.paparazzi,
+    params: [80, 0, 0, 0],
+  },
+  lightning: {
+    select: effects.lightning,
+    params: [101, 0, 80, 0],
+  },
+  tv: {
+    select: effects.tv,
+    params: [10, 110, 0, 0],
   },
   fire: {
     select: effects.fire,
     params: [10, 60, 0, 40],
   },
+  faultyBulb: {
+    select: effects.faultyBulb,
+    params: [0, 128, 120, 99],
+  },
+  pulsing: {
+    select: effects.pulsing,
+    params: [0, 128, 128, 20],
+  },
+  pulsingAmber: {
+    select: effects.pulsing,
+    params: [10, 24, 255, 60],
+  },
+  pulsingBlue: {
+    select: effects.pulsing,
+    params: [10, 170, 255, 60],
+  },
+  pulsingMagenta: {
+    select: effects.pulsing,
+    params: [10, 213, 255, 60],
+  },
+  copCar: {
+    select: effects.copCar,
+    params: [80, 0, 0, 0],
+  },
   partyLights: {
     select: effects.partyLights,
-    params: [80, 60, 120, 80],
+    params: [255, 60, 0, 0],
+  },
+  fireworks: {
+    select: effects.fireworks,
+    params: [80, 0, 0, 0],
   },
 };
 

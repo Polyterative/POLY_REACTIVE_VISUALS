@@ -8,6 +8,8 @@ class OpenDmxFtdiDriver {
     }
 
     const binary = options.binary || path.join(__dirname, '..', 'native', 'open-dmx-ftdi');
+    this.log = options.log || ((message) => process.stdout.write(`${message}\n`));
+    this.logError = options.logError || ((message) => process.stderr.write(`${message}\n`));
     this.child = spawn(binary, [
       '--serial', options.serial,
       '--stdin',
@@ -23,16 +25,20 @@ class OpenDmxFtdiDriver {
         if (!line || line.startsWith('set ') || line.startsWith('setmany ') || line.startsWith('range ')) {
           continue;
         }
-        process.stdout.write(`[open-dmx-ftdi] ${line}\n`);
+        this.log(`[open-dmx-ftdi] ${line}`);
       }
     });
 
     this.child.stderr.on('data', (data) => {
-      process.stderr.write(`[open-dmx-ftdi] ${data}`);
+      for (const line of data.toString().split('\n')) {
+        if (line) {
+          this.logError(`[open-dmx-ftdi] ${line}`);
+        }
+      }
     });
 
     this.child.on('exit', (code, signal) => {
-      console.error(`open-dmx-ftdi exited code=${code} signal=${signal}`);
+      this.logError(`open-dmx-ftdi exited code=${code} signal=${signal}`);
     });
   }
 
