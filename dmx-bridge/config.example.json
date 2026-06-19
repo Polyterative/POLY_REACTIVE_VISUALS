@@ -1,0 +1,110 @@
+{
+  "osc": {
+    "host": "127.0.0.1",
+    "port": 9000
+  },
+  "dmx": {
+    "driver": "null",
+    "device": "/dev/tty.usbserial-00000000",
+    "serial": "B0011U7V",
+    "universe": "main",
+    "fps": 30,
+    "channels": 512
+  },
+  "fixtures": {
+    "pt2c_1": {
+      "baseChannel": 1,
+      "profile": "amaran_pt_mode_6_system_fx_7ch",
+      "channels": {
+        "intensity": 1,
+        "fxRun": 2,
+        "fxSelect": 3,
+        "fxParam1": 4,
+        "fxParam2": 5,
+        "fxParam3": 6,
+        "fxParam4": 7
+      }
+    },
+    "pt2c_2": {
+      "baseChannel": 8,
+      "profile": "amaran_pt_mode_6_system_fx_7ch",
+      "channels": {
+        "intensity": 1,
+        "fxRun": 2,
+        "fxSelect": 3,
+        "fxParam1": 4,
+        "fxParam2": 5,
+        "fxParam3": 6,
+        "fxParam4": 7
+      }
+    }
+  },
+  "profiles": {
+    "amaran_pt_mode_6_system_fx_7ch": {
+      "name": "Mode 6: System FX",
+      "channels": 7,
+      "layout": {
+        "1": "Intensity 0-100%",
+        "2": "FX loop/trigger/stop",
+        "3": "FX selection: Paparazzi, Lightning, TV, Fire, Faulty Bulb, Pulsing, Cop Car, Party Lights, Fireworks",
+        "4": "FX parameter 1",
+        "5": "FX parameter 2",
+        "6": "FX parameter 3",
+        "7": "FX parameter 4"
+      }
+    },
+    "amaran_pt_mode_1_cct_rgb_10ch": {
+      "name": "Mode 1: CCT & RGB",
+      "channels": 10,
+      "layout": {
+        "1": "Intensity 0-100%",
+        "2": "CCT 2700K-10000K",
+        "3": "Green/Magenta adjustment",
+        "4": "CCT to RGB crossfade",
+        "5": "Red 0-100%",
+        "6": "Green 0-100%",
+        "7": "Blue 0-100%",
+        "8": "Reserved",
+        "9": "Reserved",
+        "10": "Strobe, 0-19 no effect, 20-255 1Hz-25Hz"
+      }
+    },
+    "amaran_pt_mode_2_cct_6ch": {
+      "name": "Mode 2: CCT",
+      "channels": 6
+    },
+    "amaran_pt_mode_3_cct_hsi_9ch": {
+      "name": "Mode 3: CCT & HSI",
+      "channels": 9
+    },
+    "amaran_pt_mode_4_rgb_7ch": {
+      "name": "Mode 4: RGB",
+      "channels": 7
+    },
+    "amaran_pt_mode_5_hsi_6ch": {
+      "name": "Mode 5: HSI",
+      "channels": 6
+    }
+  },
+  "mappings": {
+    "/pt2c/1/intensity": { "fixture": "pt2c_1", "parameter": "intensity", "input": [0, 1] },
+    "/pt2c/1/fx-run": { "fixture": "pt2c_1", "parameter": "fxRun", "input": [0, 255] },
+    "/pt2c/1/fx-select": { "fixture": "pt2c_1", "parameter": "fxSelect", "input": [0, 255] },
+    "/pt2c/1/fx-param-1": { "fixture": "pt2c_1", "parameter": "fxParam1", "input": [0, 255] },
+    "/pt2c/1/fx-param-2": { "fixture": "pt2c_1", "parameter": "fxParam2", "input": [0, 255] },
+    "/pt2c/1/fx-param-3": { "fixture": "pt2c_1", "parameter": "fxParam3", "input": [0, 255] },
+    "/pt2c/1/fx-param-4": { "fixture": "pt2c_1", "parameter": "fxParam4", "input": [0, 255] },
+
+    "/pt2c/2/intensity": { "fixture": "pt2c_2", "parameter": "intensity", "input": [0, 1] },
+    "/pt2c/2/fx-run": { "fixture": "pt2c_2", "parameter": "fxRun", "input": [0, 255] },
+    "/pt2c/2/fx-select": { "fixture": "pt2c_2", "parameter": "fxSelect", "input": [0, 255] },
+    "/pt2c/2/fx-param-1": { "fixture": "pt2c_2", "parameter": "fxParam1", "input": [0, 255] },
+    "/pt2c/2/fx-param-2": { "fixture": "pt2c_2", "parameter": "fxParam2", "input": [0, 255] },
+    "/pt2c/2/fx-param-3": { "fixture": "pt2c_2", "parameter": "fxParam3", "input": [0, 255] },
+    "/pt2c/2/fx-param-4": { "fixture": "pt2c_2", "parameter": "fxParam4", "input": [0, 255] },
+
+    "/dmx/channel": { "type": "direct" },
+    "/dmx/range": { "type": "range" },
+    "/dmx/setmany": { "type": "setmany" }
+  }
+}

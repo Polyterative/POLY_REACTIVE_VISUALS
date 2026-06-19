@@ -1,0 +1,74 @@
+{
+  "osc": {
+    "host": "127.0.0.1",
+    "port": 9000
+  },
+  "dmx": {
+    "driver": "open-dmx-ftdi",
+    "serial": "B0011U7V",
+    "universe": "main",
+    "fps": 30,
+    "channels": 512
+  },
+  "fixtures": {
+    "pt2c_1": {
+      "baseChannel": 1,
+      "profile": "amaran_pt_mode_1_cct_rgb_10ch",
+      "channels": {
+        "intensity": 1,
+        "cct": 2,
+        "greenMagenta": 3,
+        "cctRgbCrossfade": 4,
+        "red": 5,
+        "green": 6,
+        "blue": 7,
+        "strobe": 10
+      }
+    },
+    "pt2c_2": {
+      "baseChannel": 11,
+      "profile": "amaran_pt_mode_1_cct_rgb_10ch",
+      "channels": {
+        "intensity": 1,
+        "cct": 2,
+        "greenMagenta": 3,
+        "cctRgbCrossfade": 4,
+        "red": 5,
+        "green": 6,
+        "blue": 7,
+        "strobe": 10
+      }
+    }
+  },
+  "profiles": {
+    "amaran_pt_mode_1_cct_rgb_10ch": {
+      "name": "Mode 1: CCT & RGB",
+      "channels": 10
+    }
+  },
+  "mappings": {
+    "/pt2c/1/intensity": { "fixture": "pt2c_1", "parameter": "intensity", "input": [0, 1] },
+    "/pt2c/1/cct": { "fixture": "pt2c_1", "parameter": "cct", "input": [2700, 10000] },
+    "/pt2c/1/green-magenta": { "fixture": "pt2c_1", "parameter": "greenMagenta", "input": [0, 255] },
+    "/pt2c/1/strobe": { "fixture": "pt2c_1", "parameter": "strobe", "input": [0, 255] },
+    "/pt2c/1/red": { "fixture": "pt2c_1", "parameter": "red", "input": [0, 1] },
+    "/pt2c/1/green": { "fixture": "pt2c_1", "parameter": "green", "input": [0, 1] },
+    "/pt2c/1/blue": { "fixture": "pt2c_1", "parameter": "blue", "input": [0, 1] },
+    "/pt2c/1/crossfade": { "fixture": "pt2c_1", "parameter": "cctRgbCrossfade", "input": [0, 1] },
+    "/pt2c/1/rgb": { "type": "rgb", "fixture": "pt2c_1", "input": [0, 1] },
+
+    "/pt2c/2/intensity": { "fixture": "pt2c_2", "parameter": "intensity", "input": [0, 1] },
+    "/pt2c/2/cct": { "fixture": "pt2c_2", "parameter": "cct", "input": [2700, 10000] },
+    "/pt2c/2/green-magenta": { "fixture": "pt2c_2", "parameter": "greenMagenta", "input": [0, 255] },
+    "/pt2c/2/strobe": { "fixture": "pt2c_2", "parameter": "strobe", "input": [0, 255] },
+    "/pt2c/2/red": { "fixture": "pt2c_2", "parameter": "red", "input": [0, 1] },
+    "/pt2c/2/green": { "fixture": "pt2c_2", "parameter": "green", "input": [0, 1] },
+    "/pt2c/2/blue": { "fixture": "pt2c_2", "parameter": "blue", "input": [0, 1] },
+    "/pt2c/2/crossfade": { "fixture": "pt2c_2", "parameter": "cctRgbCrossfade", "input": [0, 1] },
+    "/pt2c/2/rgb": { "type": "rgb", "fixture": "pt2c_2", "input": [0, 1] },
+
+    "/dmx/channel": { "type": "direct" },
+    "/dmx/range": { "type": "range" },
+    "/dmx/setmany": { "type": "setmany" }
+  }
+}

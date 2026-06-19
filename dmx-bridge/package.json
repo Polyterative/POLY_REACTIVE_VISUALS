@@ -1,0 +1,26 @@
+{
+  "name": "poly-dmx-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OSC to DMX bridge proof of concept for Enttec Open DMX USB",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "start:dry": "node src/index.js --driver null",
+    "start:enttec-open": "node src/index.js --driver enttec-open-usb-dmx",
+    "start:open-raw": "node src/index.js --driver open-dmx-raw",
+    "start:open-ftdi": "node src/index.js --driver open-dmx-ftdi",
+    "send:test": "node scripts/send-test.js",
+    "send:range": "node scripts/send-range.js",
+    "send:scene": "node scripts/send-scene.js",
+    "send:fade": "node scripts/send-fade.js",
+    "send:mode6": "node scripts/send-mode6-fx.js",
+    "send:mode6:sync": "node scripts/send-mode6-sync.js"
+  },
+  "packageManager": "pnpm@11.6.0",
+  "dependencies": {
+    "dmx": "^0.25.1",
+    "node-osc": "^9.1.4",
+    "serialport": "13.0.0"
+  }
+}
