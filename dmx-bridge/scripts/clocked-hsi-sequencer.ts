@@ -21,6 +21,7 @@ let lastPlayState: boolean | null = null;
 let lastSentStep: HsiStep | null = null;
 let transitionId = 0;
 let server;
+let waitingForDownbeat = true;
 
 function mulberry32(initialSeed) {
   let value = initialSeed >>> 0;
@@ -76,33 +77,47 @@ interface HsiStep {
   saturation: number;
 }
 
+function withFinalStepWhite(stepsToNormalize: HsiStep[]): HsiStep[] {
+  return stepsToNormalize.map((step, index) => {
+    if (index !== stepsToNormalize.length - 1) {
+      return step;
+    }
+
+    return {
+      ...step,
+      hue: 0,
+      saturation: 0,
+    };
+  });
+}
+
 function createSteps(): HsiStep[] {
   if (diagnosticMode === 'fixed-hue') {
     const saturations = [200, 220, 240, 255];
-    return Array.from({ length: stepCount }, (_, index) => ({
+    return withFinalStepWhite(Array.from({ length: stepCount }, (_, index) => ({
       index,
       intensity: stepIntensity,
       hue: 0,
       saturation: saturations[index % saturations.length],
-    }));
+    })));
   }
 
   if (diagnosticMode === 'fixed-color') {
-    return Array.from({ length: stepCount }, (_, index) => ({
+    return withFinalStepWhite(Array.from({ length: stepCount }, (_, index) => ({
       index,
       intensity: stepIntensity,
       hue: 0,
       saturation: 255,
-    }));
+    })));
   }
 
   const random = mulberry32(seed);
-  return Array.from({ length: stepCount }, (_, index) => ({
+  return withFinalStepWhite(Array.from({ length: stepCount }, (_, index) => ({
     index,
     intensity: stepIntensity,
     hue: clampByte(random() * 255),
     saturation: clampByte(minSaturation + (random() * (255 - minSaturation))),
-  }));
+  })));
 }
 
 const steps: HsiStep[] = createSteps();
@@ -212,6 +227,14 @@ async function startListening() {
     }
     const isPlaying = playArg !== 0;
     if (isPlaying !== lastPlayState) {
+      if (isPlaying && !ignorePlayState) {
+        waitingForDownbeat = true;
+        lastClockStep = -1;
+        console.log('Clock transport play; waiting for step 1 downbeat');
+      }
+      if (!isPlaying) {
+        waitingForDownbeat = true;
+      }
       lastPlayState = isPlaying;
       console.log(`Clock transport ${isPlaying ? 'play' : 'stop'}`);
     }
@@ -223,7 +246,11 @@ async function startListening() {
     if (!Number.isInteger(clockStep) || clockStep === lastClockStep) {
       return;
     }
+    if (!ignorePlayState && waitingForDownbeat && clockStep !== 0) {
+      return;
+    }
 
+    waitingForDownbeat = false;
     lastClockStep = clockStep;
     const step = steps[clockStep % steps.length];
     if (!step) {

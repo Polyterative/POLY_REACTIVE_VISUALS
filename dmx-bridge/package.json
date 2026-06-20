@@ -34,8 +34,8 @@
     "dev:bridge:open-ftdi": "tsx watch src/index.ts --driver open-dmx-ftdi --serial B0011U7V --config config.example.json --fps 30 --no-ui",
     "dev:clock:link": "tsx watch scripts/link-clock-to-osc.ts 127.0.0.1 9101 130 4",
     "dev:clock:internal": "tsx watch scripts/link-clock-to-osc.ts 127.0.0.1 9101 130 4 internal",
-    "dev:seq:hsi:clocked": "tsx watch scripts/clocked-hsi-sequencer.ts 127.0.0.1 9101 127.0.0.1 9000 15 4 0.10 200 0 --ignore-play --transition-frames 1",
-    "dev:seq:hsi:clocked:dry": "tsx watch scripts/clocked-hsi-sequencer.ts 127.0.0.1 9101 127.0.0.1 9000 15 4 0.10 200 0 --ignore-play --transition-frames 1",
+    "dev:seq:hsi:clocked": "tsx watch scripts/clocked-hsi-sequencer.ts 127.0.0.1 9101 127.0.0.1 9000 15 4 0.10 200 0 --transition-frames 1",
+    "dev:seq:hsi:clocked:dry": "tsx watch scripts/clocked-hsi-sequencer.ts 127.0.0.1 9101 127.0.0.1 9000 15 4 0.10 200 0 --transition-frames 1",
     "dev:mx": "concurrently -n clock,bridge,seq -c cyan,magenta,green \"pnpm dev:clock:link\" \"pnpm dev:bridge:open-ftdi\" \"pnpm dev:seq:hsi:clocked\"",
     "dev:mx:dry": "concurrently -n clock,bridge,seq -c cyan,magenta,green \"pnpm dev:clock:internal\" \"pnpm dev:bridge:dry\" \"pnpm dev:seq:hsi:clocked:dry\""
   },

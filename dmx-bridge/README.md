@@ -55,6 +55,8 @@ This starts:
 - `pnpm dev:bridge:open-ftdi` -> OSC-to-DMX bridge on `127.0.0.1:9000`, using FTDI serial `B0011U7V`
 - `pnpm dev:seq:hsi:clocked` -> clocked HSI sequencer for fixture 3 at DMX address `015`
 
+Ableton Link transport is authoritative in this live stack: when Ableton is stopped, the sequencer holds the current DMX state and does not advance light steps.
+
 All three processes run through `tsx watch`, so TypeScript source edits restart the affected process automatically without a manual rebuild/restart.
 
 On every bridge startup or watch restart, the DMX bridge first shows a one-second white startup cue before it opens the OSC listener. This makes restarts visible on the fixtures and prevents clock/sequencer events from immediately hiding the restart.
@@ -179,7 +181,9 @@ pnpm clock:link 127.0.0.1 9101 130 4
 
 In Link mode, the clock process behaves as a follower: it enables Link and play-state sync, but does not set `link.bpm`. The `130` argument is only a fallback BPM if the native callback does not provide one. Ableton's Link BPM/phase/play-state are forwarded as OSC.
 
-By default, the sequencer respects Link transport. When Ableton sends `play=off`, the sequencer holds the current light state and does not advance steps. For latency or phase testing independent of transport, append `--ignore-play` to the sequencer command.
+By default, the sequencer respects Link transport. When Ableton sends `play=off`, the sequencer holds the current light state and does not advance steps. When Ableton starts playback again, the sequencer waits for Link step 1 / the downbeat before sending its first DMX step, so the light pattern starts on beat 1. For latency or phase testing independent of transport, append `--ignore-play` to the sequencer command.
+
+The clocked HSI sequencer keeps the last step of each 4-step bar white, so beat 4 resolves to white before the next downbeat.
 
 For testing without Ableton Link, use the internal fallback clock:
 
