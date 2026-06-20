@@ -6,7 +6,7 @@ const dmxHost = process.argv[4] || '127.0.0.1';
 const dmxPort = Number(process.argv[5] || 9000);
 const base = Number(process.argv[6] || 15);
 const stepCount = Number(process.argv[7] || 4);
-const maxIntensity = Number(process.argv[8] || 0.20);
+const stepIntensity = Number(process.argv[8] || 0.03);
 const minSaturation = Number(process.argv[9] || 200);
 const seed = Number(process.argv[10] || 0);
 const ignorePlayState = process.argv.includes('--ignore-play');
@@ -44,7 +44,7 @@ interface HsiStep {
 
 const steps: HsiStep[] = Array.from({ length: stepCount }, (_, index) => ({
   index,
-  intensity: random() * maxIntensity,
+  intensity: stepIntensity,
   hue: clampByte(random() * 255),
   saturation: clampByte(minSaturation + (random() * (255 - minSaturation))),
 }));
@@ -67,7 +67,7 @@ function sendDmxStep(step: HsiStep) {
 }
 
 console.log(`Clocked HSI sequencer listening on ${listenHost}:${listenPort}`);
-console.log(`DMX target ${dmxHost}:${dmxPort} base=${base} steps=${stepCount} max=${Math.round(maxIntensity * 100)}% minSat=${minSaturation} seed=${seed}`);
+console.log(`DMX target ${dmxHost}:${dmxPort} base=${base} steps=${stepCount} intensity=${Math.round(stepIntensity * 100)}% minSat=${minSaturation} seed=${seed}`);
 console.log(`Transport gate ${ignorePlayState ? 'disabled; advancing even while stopped' : 'enabled; holding while stopped'}`);
 for (const step of steps) {
   console.log(`Step ${step.index + 1}: intensity=${Math.round(step.intensity * 100)}% hue=${step.hue} saturation=${step.saturation}`);

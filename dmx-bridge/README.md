@@ -53,6 +53,9 @@ This starts:
 
 - `pnpm dev:clock:link` -> Ableton Link follower sending OSC clock to `127.0.0.1:9101`
 - `pnpm dev:bridge:open-ftdi` -> OSC-to-DMX bridge on `127.0.0.1:9000`, using FTDI serial `B0011U7V`
+- `pnpm dev:seq:hsi:clocked` -> clocked HSI sequencer for fixture 3 at DMX address `015`
+
+All three processes run through `tsx watch`, so TypeScript source edits restart the affected process automatically without a manual rebuild/restart.
 
 For safe development without Ableton Link or DMX hardware output:
 
@@ -163,7 +166,7 @@ pnpm start:open-ftdi -- --serial B0011U7V --fps 30 --no-ui
 Then start the clocked HSI sequencer for the third fixture in Mode 5 HSI at address `015`:
 
 ```sh
-pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 4 0.20 200 0
+pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 4 0.03 200 0
 ```
 
 In another terminal, start Ableton Link clock output:

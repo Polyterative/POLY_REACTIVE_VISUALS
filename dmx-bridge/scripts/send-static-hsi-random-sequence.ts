@@ -5,7 +5,7 @@ const port = Number(process.argv[3] || 9000);
 const base = Number(process.argv[4] || 15);
 const bpm = Number(process.argv[5] || 130);
 const cycles = Number(process.argv[6] || 8);
-const maxIntensity = Number(process.argv[7] || 0.20);
+const stepIntensity = Number(process.argv[7] || 0.03);
 const seed = Number(process.argv[8] || Date.now());
 const stepCount = Number(process.argv[9] || 8);
 const minSaturation = Number(process.argv[10] || 80);
@@ -41,7 +41,7 @@ function sendSetMany(values) {
 const random = mulberry32(seed);
 const steps = Array.from({ length: stepCount }, (_, index) => ({
   index: index + 1,
-  intensity: random() * maxIntensity,
+  intensity: stepIntensity,
   hue: clampByte(random() * 255),
   saturation: clampByte(minSaturation + (random() * (255 - minSaturation))),
 }));
@@ -58,7 +58,7 @@ function valuesFor(step) {
 }
 
 async function run() {
-  console.log(`Random HSI ${stepCount}-step sequence: base=${base} bpm=${bpm} step=${stepMs}ms cycles=${cycles} max=${Math.round(maxIntensity * 100)}% minSat=${minSaturation} seed=${seed}`);
+  console.log(`Random HSI ${stepCount}-step sequence: base=${base} bpm=${bpm} step=${stepMs}ms cycles=${cycles} intensity=${Math.round(stepIntensity * 100)}% minSat=${minSaturation} seed=${seed}`);
   for (const step of steps) {
     console.log(`Step ${step.index}: intensity=${Math.round(step.intensity * 100)}% hue=${step.hue} saturation=${step.saturation}`);
   }
@@ -70,8 +70,8 @@ async function run() {
     }
   }
 
-  await sendSetMany([base, toDmxIntensity(0.01), base + 1, 0, base + 2, 0, base + 3, 0, base + 4, 0, base + 5, 0]);
-  console.log('Completed random HSI sequence; held third fixture at white 1%');
+  await sendSetMany([base, toDmxIntensity(stepIntensity), base + 1, 0, base + 2, 0, base + 3, 0, base + 4, 0, base + 5, 0]);
+  console.log(`Completed random HSI sequence; held third fixture at white ${Math.round(stepIntensity * 100)}%`);
   client.close();
 }
 
