@@ -1,4 +1,5 @@
 const { spawn } = require('child_process');
+const fs = require('fs');
 const path = require('path');
 
 type DmxChannels = Record<number, number>;
@@ -22,7 +23,7 @@ class OpenDmxFtdiDriver {
       throw new Error('Open DMX FTDI driver requires a serial number');
     }
 
-    const binary = options.binary || path.resolve(__dirname, '..', '..', 'native', 'open-dmx-ftdi');
+    const binary = options.binary || resolveNativeBinary();
     this.log = options.log || ((message) => process.stdout.write(`${message}\n`));
     this.logError = options.logError || ((message) => process.stderr.write(`${message}\n`));
     this.child = spawn(binary, [
@@ -55,6 +56,10 @@ class OpenDmxFtdiDriver {
     this.child.on('exit', (code, signal) => {
       this.logError(`open-dmx-ftdi exited code=${code} signal=${signal}`);
     });
+
+    this.child.on('error', (error: NodeJS.ErrnoException) => {
+      this.logError(`open-dmx-ftdi failed to start: ${error.code || error.name}: ${error.message}`);
+    });
   }
 
   update(channels: DmxChannels) {
@@ -68,6 +73,18 @@ class OpenDmxFtdiDriver {
       this.child.kill('SIGTERM');
     }
   }
+}
+
+function resolveNativeBinary(): string {
+  const candidates = [
+    path.resolve(__dirname, '..', 'native', 'open-dmx-ftdi'),
+    path.resolve(__dirname, '..', '..', 'native', 'open-dmx-ftdi'),
+  ];
+  const binary = candidates.find((candidate: string) => fs.existsSync(candidate));
+  if (!binary) {
+    throw new Error(`Unable to find native/open-dmx-ftdi. Tried: ${candidates.join(', ')}`);
+  }
+  return binary;
 }
 
 module.exports = OpenDmxFtdiDriver;

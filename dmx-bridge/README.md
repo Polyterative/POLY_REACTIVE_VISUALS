@@ -39,6 +39,36 @@ pnpm typecheck
 
 The CLI scripts are authored in TypeScript and run from `dist/`; package scripts build automatically before starting.
 
+## Development watch workflow
+
+For day-to-day MX/DMX work, use the watch scripts instead of manually rebuilding after every edit. They run the TypeScript sources directly and restart when files change.
+
+Run the full live stack with Ableton Link clock output and the FTDI DMX bridge:
+
+```sh
+pnpm dev:mx
+```
+
+This starts:
+
+- `pnpm dev:clock:link` -> Ableton Link follower sending OSC clock to `127.0.0.1:9101`
+- `pnpm dev:bridge:open-ftdi` -> OSC-to-DMX bridge on `127.0.0.1:9000`, using FTDI serial `B0011U7V`
+
+For safe development without Ableton Link or DMX hardware output:
+
+```sh
+pnpm dev:mx:dry
+```
+
+Individual watch commands are also available:
+
+```sh
+pnpm dev:clock:link
+pnpm dev:clock:internal
+pnpm dev:bridge:open-ftdi
+pnpm dev:bridge:dry
+```
+
 On macOS, install native dependencies for the QLC+-style libftdi path:
 
 ```sh

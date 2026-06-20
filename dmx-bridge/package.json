@@ -29,7 +29,13 @@
     "send:static:hsi:random": "pnpm build && node dist/scripts/send-static-hsi-random-sequence.js",
     "clock:link": "pnpm build && node dist/scripts/link-clock-to-osc.js",
     "clock:internal": "pnpm build && node dist/scripts/link-clock-to-osc.js 127.0.0.1 9101 130 4 internal",
-    "seq:hsi:clocked": "pnpm build && node dist/scripts/clocked-hsi-sequencer.js"
+    "seq:hsi:clocked": "pnpm build && node dist/scripts/clocked-hsi-sequencer.js",
+    "dev:bridge:dry": "tsx watch src/index.ts --driver null --config config.mode1.example.json --fps 30 --no-ui",
+    "dev:bridge:open-ftdi": "tsx watch src/index.ts --driver open-dmx-ftdi --serial B0011U7V --config config.mode1.example.json --fps 30 --no-ui",
+    "dev:clock:link": "tsx watch scripts/link-clock-to-osc.ts 127.0.0.1 9101 130 4",
+    "dev:clock:internal": "tsx watch scripts/link-clock-to-osc.ts 127.0.0.1 9101 130 4 internal",
+    "dev:mx": "concurrently -n clock,bridge -c cyan,magenta \"pnpm dev:clock:link\" \"pnpm dev:bridge:open-ftdi\"",
+    "dev:mx:dry": "concurrently -n clock,bridge -c cyan,magenta \"pnpm dev:clock:internal\" \"pnpm dev:bridge:dry\""
   },
   "packageManager": "pnpm@11.6.0",
   "dependencies": {
@@ -42,6 +48,8 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.3",
+    "concurrently": "^9.2.1",
+    "tsx": "^4.20.6",
     "typescript": "^5.8.3"
   }
 }
