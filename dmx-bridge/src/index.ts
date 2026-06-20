@@ -5,7 +5,8 @@ const osc = require('node-osc');
 const OpenDmxRaw = require('./open-dmx-raw');
 const OpenDmxFtdiDriver = require('./open-dmx-ftdi-driver');
 
-const DEFAULT_CONFIG_PATH = path.join(__dirname, '..', 'config.example.json');
+const PACKAGE_ROOT = path.resolve(__dirname, '..', '..');
+const DEFAULT_CONFIG_PATH = path.join(PACKAGE_ROOT, 'config.example.json');
 const READY_PRESET = {
   name: 'pulsing-white',
   intensity: 3,
@@ -13,7 +14,7 @@ const READY_PRESET = {
   select: 55,
   params: [0, 128, 128, 20],
 };
-const MODE_6_EFFECTS = [
+const MODE_6_EFFECTS: Array<[number, string]> = [
   [0, 'Paparazzi'],
   [10, 'Lightning'],
   [20, 'TV'],
@@ -25,8 +26,81 @@ const MODE_6_EFFECTS = [
   [80, 'Fireworks'],
 ];
 
-function parseArgs(argv) {
-  const args = {
+type DmxChannels = Record<number, number>;
+type OscValue = string | number | boolean | null;
+
+interface CliArgs {
+  config: string;
+  ui?: boolean;
+  driver?: string;
+  device?: string;
+  serial?: string;
+  fps?: string;
+  channels?: string;
+  [key: string]: string | boolean | undefined;
+}
+
+interface FixtureConfig {
+  baseChannel: number;
+  profile: string;
+  channels: Record<string, number>;
+}
+
+interface BridgeConfig {
+  osc: {
+    host?: string;
+    port?: number;
+  };
+  dmx: {
+    universe?: string;
+    driver?: string;
+    device?: string;
+    serial?: string;
+    fps?: number;
+    channels?: number;
+  };
+  profiles: Record<string, { channels?: number }>;
+  fixtures: Record<string, FixtureConfig>;
+  mappings: Record<string, {
+    type?: 'direct' | 'range' | 'setmany' | 'rgb';
+    fixture?: string;
+    parameter?: string;
+    input?: [number, number];
+  }>;
+}
+
+interface DashboardState {
+  startedAt?: number;
+  oscHost?: string;
+  oscPort?: number;
+  universeName?: string;
+  driver?: string;
+  device?: string;
+  serial?: string;
+  fps?: number | string;
+  channels?: number | string;
+  status?: string;
+  fixtureLines?: string[];
+  lastAddress?: string;
+  lastArgs?: string;
+  lastDmx?: string;
+}
+
+interface DmxOutput {
+  universe?: unknown;
+  universeName: string;
+  driver: string;
+  update(channels: DmxChannels): void;
+  close?: () => void;
+}
+
+interface Logger {
+  log(message: string): void;
+  error(message: string): void;
+}
+
+function parseArgs(argv: string[]): CliArgs {
+  const args: CliArgs = {
     config: DEFAULT_CONFIG_PATH,
   };
 
@@ -63,7 +137,13 @@ function parseArgs(argv) {
 }
 
 class TerminalDashboard {
-  constructor(enabled) {
+  private enabled: boolean;
+  private lines: string[];
+  private state: DashboardState;
+  private commandHandler: ((command: string) => void) | null;
+  private renderTimer: NodeJS.Timeout | null;
+
+  constructor(enabled: boolean) {
     this.enabled = enabled;
     this.lines = [];
     this.state = {};
@@ -72,7 +152,7 @@ class TerminalDashboard {
     this.render = this.render.bind(this);
   }
 
-  start(initialState, commandHandler) {
+  start(initialState: DashboardState, commandHandler: (command: string) => void) {
     this.state = { ...initialState };
     this.commandHandler = commandHandler;
 
@@ -88,11 +168,11 @@ class TerminalDashboard {
     process.stdin.on('data', (data) => {
       const key = data.toString();
       if (key === '\u0003') {
-        this.commandHandler('quit');
+        this.commandHandler?.('quit');
         return;
       }
 
-      const commands = {
+      const commands: Record<string, string> = {
         q: 'quit',
         r: 'restart',
         i: 'ready',
@@ -101,7 +181,7 @@ class TerminalDashboard {
       };
       const command = commands[key.toLowerCase()];
       if (command) {
-        this.commandHandler(command);
+        this.commandHandler?.(command);
       }
     });
 
@@ -121,12 +201,12 @@ class TerminalDashboard {
     }
   }
 
-  update(patch) {
+  update(patch: Partial<DashboardState>) {
     this.state = { ...this.state, ...patch };
     this.render();
   }
 
-  log(message) {
+  log(message: string) {
     const timestamp = new Date().toLocaleTimeString();
     this.lines.push(`${timestamp} ${message}`);
     this.lines = this.lines.slice(-8);
@@ -137,7 +217,7 @@ class TerminalDashboard {
     this.render();
   }
 
-  error(message) {
+  error(message: string) {
     this.log(`ERROR: ${message}`);
   }
 
@@ -146,7 +226,7 @@ class TerminalDashboard {
       return;
     }
 
-    const uptime = Math.floor((Date.now() - this.state.startedAt) / 1000);
+    const uptime = Math.floor((Date.now() - (this.state.startedAt || Date.now())) / 1000);
     const fixtureLines = this.state.fixtureLines && this.state.fixtureLines.length
       ? this.state.fixtureLines
       : ['No fixture activity yet'];
@@ -175,12 +255,12 @@ class TerminalDashboard {
   }
 }
 
-function loadConfig(configPath) {
+function loadConfig(configPath: string): BridgeConfig {
   const resolvedPath = path.resolve(configPath);
   return JSON.parse(fs.readFileSync(resolvedPath, 'utf8'));
 }
 
-function clampByte(value) {
+function clampByte(value: number) {
   if (!Number.isFinite(value)) {
     throw new Error(`DMX value must be numeric, got: ${value}`);
   }
@@ -188,14 +268,17 @@ function clampByte(value) {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
 
-function scaleValue(value, inputRange = [0, 1]) {
+function scaleValue(value: OscValue, inputRange: [number, number] = [0, 1]) {
   const numericValue = Number(value);
   const [min, max] = inputRange;
   const normalized = (numericValue - min) / (max - min);
   return clampByte(normalized * 255);
 }
 
-function getFixtureChannel(config, mapping) {
+function getFixtureChannel(config: BridgeConfig, mapping: BridgeConfig['mappings'][string]) {
+  if (!mapping.fixture || !mapping.parameter) {
+    throw new Error('Fixture mappings require fixture and parameter');
+  }
   const fixture = config.fixtures[mapping.fixture];
   if (!fixture) {
     throw new Error(`Unknown fixture in mapping: ${mapping.fixture}`);
@@ -209,7 +292,7 @@ function getFixtureChannel(config, mapping) {
   return fixture.baseChannel + offset - 1;
 }
 
-function createDmxUniverse(config, overrides, logger = console) {
+function createDmxUniverse(config: BridgeConfig, overrides: CliArgs, logger: Logger = console): DmxOutput {
   const dmx = new DMX();
   const universeName = config.dmx.universe || 'main';
   const driver = overrides.driver || config.dmx.driver || 'null';
@@ -222,7 +305,7 @@ function createDmxUniverse(config, overrides, logger = console) {
       universe: raw,
       universeName,
       driver,
-      update(channels) {
+      update(channels: DmxChannels) {
         raw.update(channels);
       },
       close() {
@@ -243,7 +326,7 @@ function createDmxUniverse(config, overrides, logger = console) {
       universe: ftdi,
       universeName,
       driver,
-      update(channels) {
+      update(channels: DmxChannels) {
         ftdi.update(channels);
       },
       close() {
@@ -266,20 +349,20 @@ function createDmxUniverse(config, overrides, logger = console) {
     universe,
     universeName,
     driver,
-    update(channels) {
+    update(channels: DmxChannels) {
       dmx.update(universeName, channels);
     },
   };
 }
 
-function getMode6FixtureBases(config) {
+function getMode6FixtureBases(config: BridgeConfig) {
   return Object.values(config.fixtures)
     .filter((fixture) => fixture.channels.fxRun && fixture.channels.fxSelect)
     .map((fixture) => fixture.baseChannel);
 }
 
-function buildMode6PresetChannels(config, preset, runValue = preset.run) {
-  const channels = {};
+function buildMode6PresetChannels(config: BridgeConfig, preset: typeof READY_PRESET, runValue = preset.run) {
+  const channels: DmxChannels = {};
   for (const base of getMode6FixtureBases(config)) {
     channels[base] = preset.intensity;
     channels[base + 1] = runValue;
@@ -293,21 +376,21 @@ function buildMode6PresetChannels(config, preset, runValue = preset.run) {
   return channels;
 }
 
-function getMode6EffectName(value) {
+function getMode6EffectName(value: number) {
   const match = [...MODE_6_EFFECTS].reverse().find(([start]) => value >= start);
   return match ? match[1] : `FX ${value}`;
 }
 
-function renderBar(value, width = 12) {
+function renderBar(value: number, width = 12) {
   const filled = Math.round((Math.max(0, Math.min(255, value)) / 255) * width);
   return `${'#'.repeat(filled)}${'.'.repeat(width - filled)}`;
 }
 
-function dmxHueToDegrees(value) {
+function dmxHueToDegrees(value: number) {
   return Math.max(1, Math.round((Math.max(0, Math.min(255, value)) / 255) * 359) + 1);
 }
 
-function summarizeFixtures(config, dmxState) {
+function summarizeFixtures(config: BridgeConfig, dmxState: number[]) {
   return Object.entries(config.fixtures).map(([id, fixture]) => {
     const base = fixture.baseChannel;
     const profile = config.profiles[fixture.profile];
@@ -348,7 +431,7 @@ function summarizeFixtures(config, dmxState) {
   });
 }
 
-function handleDirectMessage(dmxOutput, args) {
+function handleDirectMessage(args: OscValue[]) {
   if (args.length < 2) {
     throw new Error('Direct DMX messages require channel and value arguments');
   }
@@ -363,7 +446,7 @@ function handleDirectMessage(dmxOutput, args) {
   };
 }
 
-function handleRangeMessage(args) {
+function handleRangeMessage(args: OscValue[]) {
   if (args.length < 3) {
     throw new Error('Range DMX messages require start channel, end channel, and value arguments');
   }
@@ -379,7 +462,7 @@ function handleRangeMessage(args) {
   }
 
   const value = clampByte(Number(args[2]));
-  const channels = {};
+  const channels: DmxChannels = {};
   for (let channel = startChannel; channel <= endChannel; channel += 1) {
     channels[channel] = value;
   }
@@ -387,12 +470,12 @@ function handleRangeMessage(args) {
   return channels;
 }
 
-function handleSetManyMessage(args) {
+function handleSetManyMessage(args: OscValue[]) {
   if (args.length < 2 || args.length % 2 !== 0) {
     throw new Error('Set-many DMX messages require channel/value pairs');
   }
 
-  const channels = {};
+  const channels: DmxChannels = {};
   for (let index = 0; index < args.length; index += 2) {
     const channel = Number(args[index]);
     if (!Number.isInteger(channel) || channel < 1 || channel > 512) {
@@ -405,7 +488,10 @@ function handleSetManyMessage(args) {
   return channels;
 }
 
-function handleRgbMessage(config, mapping, args) {
+function handleRgbMessage(config: BridgeConfig, mapping: BridgeConfig['mappings'][string], args: OscValue[]) {
+  if (!mapping.fixture) {
+    throw new Error('RGB mappings require a fixture');
+  }
   if (args.length < 3) {
     throw new Error('RGB messages require red, green, and blue arguments');
   }
@@ -424,14 +510,14 @@ function handleRgbMessage(config, mapping, args) {
   };
 }
 
-function handleMappedMessage(config, address, args) {
+function handleMappedMessage(config: BridgeConfig, address: string, args: OscValue[]) {
   const mapping = config.mappings[address];
   if (!mapping) {
     return null;
   }
 
   if (mapping.type === 'direct') {
-    return handleDirectMessage(null, args);
+    return handleDirectMessage(args);
   }
 
   if (mapping.type === 'range') {
@@ -458,7 +544,7 @@ function handleMappedMessage(config, address, args) {
   };
 }
 
-function summarizeChannels(channels) {
+function summarizeChannels(channels: DmxChannels) {
   const entries = Object.entries(channels);
   if (entries.length <= 12) {
     return JSON.stringify(channels);
@@ -474,22 +560,22 @@ function summarizeChannels(channels) {
   return `{${entries.length} channels: ${JSON.stringify(Object.fromEntries(entries.slice(0, 6)))} ...}`;
 }
 
-function shouldLogMessage(address) {
+function shouldLogMessage(address: string) {
   return !address.match(/^\/pt2c\/\d+\/rgb$/);
 }
 
 function start() {
   const args = parseArgs(process.argv);
   const config = loadConfig(args.config);
-  const oscHost = args['osc-host'] || config.osc.host || '127.0.0.1';
+  const oscHost = String(args['osc-host'] || config.osc.host || '127.0.0.1');
   const oscPort = Number(args['osc-port'] || config.osc.port || 9000);
   const dashboard = new TerminalDashboard(args.ui !== false && process.stdout.isTTY && process.stdin.isTTY);
   let dmxOutput = createDmxUniverse(config, args, dashboard);
   const dmxState = new Array(Number(args.channels || config.dmx.channels || 512)).fill(0);
-  let server;
+  let server: import('node-osc').Server;
   let shuttingDown = false;
 
-  function applyDmxUpdate(channels, label) {
+  function applyDmxUpdate(channels: DmxChannels, label?: string) {
     dmxOutput.update(channels);
     for (const [channel, value] of Object.entries(channels)) {
       dmxState[Number(channel) - 1] = value;
@@ -512,7 +598,7 @@ function start() {
   }
 
   function blackout() {
-    const channels = {};
+    const channels: DmxChannels = {};
     for (let channel = 1; channel <= dmxState.length; channel += 1) {
       channels[channel] = 0;
     }
@@ -525,7 +611,7 @@ function start() {
       dmxOutput.close();
     }
     dmxOutput = createDmxUniverse(config, args, dashboard);
-    const channels = {};
+    const channels: DmxChannels = {};
     dmxState.forEach((value, index) => {
       if (value) {
         channels[index + 1] = value;
@@ -591,7 +677,7 @@ function start() {
         dashboard.log(`${address} ${JSON.stringify(messageArgs)} -> ${summarizeChannels(channels)}`);
       }
     } catch (error) {
-      dashboard.error(`Failed to handle OSC message ${address}: ${error.message}`);
+      dashboard.error(`Failed to handle OSC message ${address}: ${error instanceof Error ? error.message : String(error)}`);
     }
   });
 
@@ -616,3 +702,5 @@ function start() {
 }
 
 start();
+
+export {};

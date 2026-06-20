@@ -13,7 +13,7 @@ const ignorePlayState = process.argv.includes('--ignore-play');
 
 const dmxClient = new osc.Client(dmxHost, dmxPort);
 let lastClockStep = -1;
-let lastPlayState = null;
+let lastPlayState: boolean | null = null;
 
 function mulberry32(initialSeed) {
   let value = initialSeed >>> 0;
@@ -35,14 +35,21 @@ function toDmxIntensity(value) {
 }
 
 const random = mulberry32(seed);
-const steps = Array.from({ length: stepCount }, (_, index) => ({
+interface HsiStep {
+  index: number;
+  intensity: number;
+  hue: number;
+  saturation: number;
+}
+
+const steps: HsiStep[] = Array.from({ length: stepCount }, (_, index) => ({
   index,
   intensity: random() * maxIntensity,
   hue: clampByte(random() * 255),
   saturation: clampByte(minSaturation + (random() * (255 - minSaturation))),
 }));
 
-function valuesFor(step) {
+function valuesFor(step: HsiStep) {
   return [
     base, toDmxIntensity(step.intensity),
     base + 1, step.hue,
@@ -53,7 +60,7 @@ function valuesFor(step) {
   ];
 }
 
-function sendDmxStep(step) {
+function sendDmxStep(step: HsiStep) {
   return new Promise((resolve) => {
     dmxClient.send('/dmx/setmany', ...valuesFor(step), resolve);
   });
@@ -91,6 +98,9 @@ server.on('message', async (message) => {
 
   lastClockStep = clockStep;
   const step = steps[clockStep % steps.length];
+  if (!step) {
+    return;
+  }
   await sendDmxStep(step);
   console.log(`DMX step=${step.index + 1}/${steps.length} beat=${Number(beatArg).toFixed(3)} bar=${barArg} bpm=${Number(bpmArg).toFixed(2)}`);
 });
@@ -103,3 +113,5 @@ function shutdown() {
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+
+export {};

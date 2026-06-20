@@ -7,13 +7,18 @@ const intensity = Number(process.argv[5] || 0.03);
 const idleIntensity = Number(process.argv[6] || 0.01);
 
 const fixtures = [1, 8];
+interface Mode6Preset {
+  name: string;
+  select: number;
+  params: [number, number, number, number];
+}
 function toDmxIntensity(value) {
   return Math.max(0, Math.min(255, Math.round(value * 255)));
 }
 
 const dmxIntensity = toDmxIntensity(intensity);
 
-const sequence = [
+const sequence: Mode6Preset[] = [
   {
     name: 'pulsing-white',
     select: 55,
@@ -38,8 +43,8 @@ const sequence = [
 
 const client = new osc.Client(host, port);
 
-function valuesFor(preset, runValue) {
-  const values = [];
+function valuesFor(preset: Mode6Preset, runValue) {
+  const values: number[] = [];
   for (const base of fixtures) {
     values.push(
       base, dmxIntensity,
@@ -54,13 +59,13 @@ function valuesFor(preset, runValue) {
   return values;
 }
 
-function sendSetMany(values) {
+function sendSetMany(values: number[]) {
   return new Promise((resolve) => {
     client.send('/dmx/setmany', ...values, resolve);
   });
 }
 
-async function sendPreset(preset) {
+async function sendPreset(preset: Mode6Preset) {
   await sendSetMany(valuesFor(preset, 255));
   await new Promise((resolve) => setTimeout(resolve, 150));
   await sendSetMany(valuesFor(preset, 0));
@@ -74,7 +79,7 @@ async function run() {
   }
 
   const idleDmxIntensity = toDmxIntensity(idleIntensity);
-  const idleValues = [];
+  const idleValues: number[] = [];
   for (const base of fixtures) {
     idleValues.push(
       base, idleDmxIntensity,
@@ -98,3 +103,5 @@ run().catch((error) => {
   client.close();
   process.exit(1);
 });
+
+export {};

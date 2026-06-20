@@ -6,17 +6,40 @@ const bpm = Number(process.argv[4] || 130);
 const steps = Number(process.argv[5] || 4);
 const mode = process.argv[6] || 'link';
 const quantum = 4;
+const startupAssumePlayMs = Number(optionValue('--startup-assume-play-ms') || 0);
 
 const client = new osc.Client(host, port);
 let lastStep = -1;
 let lastBar = -1;
-let lastPlayState = null;
+let lastPlayState: boolean | null = null;
+const startedAt = Date.now();
+
+function optionValue(name: string): string | null {
+  const equalsPrefix = `${name}=`;
+  const inlineValue = process.argv.find((arg) => arg.startsWith(equalsPrefix));
+  if (inlineValue) {
+    return inlineValue.slice(equalsPrefix.length);
+  }
+
+  const index = process.argv.indexOf(name);
+  if (index === -1) {
+    return null;
+  }
+  const value = process.argv[index + 1];
+  if (!value || value.startsWith('--')) {
+    throw new Error(`Missing value for ${name}`);
+  }
+  return value;
+}
 
 function positiveModulo(value, modulo) {
   return ((value % modulo) + modulo) % modulo;
 }
 
 function sendClock(beat, currentBpm, playState = true) {
+  if (playState === false && startupAssumePlayMs > 0 && Date.now() - startedAt < startupAssumePlayMs) {
+    playState = true;
+  }
   const phase = positiveModulo(beat, quantum);
   const step = Math.floor((phase / quantum) * steps) % steps;
   const bar = Math.floor(beat / quantum);
@@ -55,7 +78,7 @@ function startAbletonLinkClock() {
   try {
     AbletonLink = require('abletonlink');
   } catch (error) {
-    console.error(`Unable to load abletonlink native addon: ${error.message}`);
+    console.error(`Unable to load abletonlink native addon: ${error instanceof Error ? error.message : String(error)}`);
     console.error('Run `pnpm rebuild abletonlink`, or use mode `internal` for testing.');
     process.exit(1);
   }
@@ -96,3 +119,5 @@ if (mode === 'internal') {
 } else {
   startAbletonLinkClock();
 }
+
+export {};

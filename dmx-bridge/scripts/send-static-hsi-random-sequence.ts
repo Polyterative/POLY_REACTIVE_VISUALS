@@ -80,3 +80,5 @@ run().catch((error) => {
   client.close();
   process.exit(1);
 });
+
+export {};

@@ -3,13 +3,13 @@
 Creates a simple bridge between your Web page and an OSC app or device.
 
     .----------.              .----------------------.    .------------------.                 .----------.
-    | OSC  app | --tcp/udp--> | bridge.js OSC server | => | socket.io client | --websockets--> | web page |
+    | OSC  app | --tcp/udp--> | bridge.ts OSC server | => | socket.io client | --websockets--> | web page |
     `--(3334)--'              `-------( 3333 )-------'    `------------------'                 `----------'
          ^                                                                                          |
          |                                                                                          |
          |                                                                                          |
          |                .----------------------.    .------------------.                          |
-         `---tcp/udp----- | bridge.js OSC client | <= | socket.io server | <-------websockets-------'
+         `---tcp/udp----- | bridge.ts OSC client | <= | socket.io server | <-------websockets-------'
                           `----------------------'    `-----( 8081 )-----'
 
 ## Introduction
@@ -63,7 +63,8 @@ Run the bridge app on your machine (localhost):
 
 ```
 $ cd osc-web
-$ node bridge.js
+$ npm run build
+$ npm start
 ```
 
 An example is avaitable at `web-side/app.html`. Host this static asset the way you like:

@@ -12,3 +12,5 @@ client.send('/dmx/range', startChannel, endChannel, value, () => {
   console.log(`Sent /dmx/range ${startChannel} ${endChannel} ${value} to ${host}:${port}`);
   client.close();
 });
+
+export {};

@@ -42,7 +42,7 @@ function pushPulsing(values, fixture, color, intensity, runValue) {
 }
 
 function valuesForStep(index, runValue) {
-  const values = [];
+  const values: number[] = [];
   const leftHigh = index % 2 === 0;
   pushPulsing(values, fixtures[0], colors.amber, leftHigh ? highIntensity : lowIntensity, runValue);
   pushPulsing(values, fixtures[1], colors.blue, leftHigh ? lowIntensity : highIntensity, runValue);
@@ -50,7 +50,7 @@ function valuesForStep(index, runValue) {
 }
 
 function readyValues(runValue) {
-  const values = [];
+  const values: number[] = [];
   for (const fixture of fixtures) {
     pushPulsing(values, fixture, colors.amber, 0.01, runValue);
   }
@@ -89,3 +89,5 @@ run().catch((error) => {
   client.close();
   process.exit(1);
 });
+
+export {};

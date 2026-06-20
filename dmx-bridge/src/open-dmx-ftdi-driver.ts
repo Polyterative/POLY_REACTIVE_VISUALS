@@ -1,13 +1,28 @@
 const { spawn } = require('child_process');
 const path = require('path');
 
+type DmxChannels = Record<number, number>;
+
+interface OpenDmxFtdiDriverOptions {
+  serial: string;
+  binary?: string;
+  fps?: number | string;
+  channels?: number | string;
+  log?: (message: string) => void;
+  logError?: (message: string) => void;
+}
+
 class OpenDmxFtdiDriver {
-  constructor(options = {}) {
+  private child: import('child_process').ChildProcessByStdio<import('stream').Writable, import('stream').Readable, import('stream').Readable>;
+  private log: (message: string) => void;
+  private logError: (message: string) => void;
+
+  constructor(options: OpenDmxFtdiDriverOptions) {
     if (!options.serial) {
       throw new Error('Open DMX FTDI driver requires a serial number');
     }
 
-    const binary = options.binary || path.join(__dirname, '..', 'native', 'open-dmx-ftdi');
+    const binary = options.binary || path.resolve(__dirname, '..', '..', 'native', 'open-dmx-ftdi');
     this.log = options.log || ((message) => process.stdout.write(`${message}\n`));
     this.logError = options.logError || ((message) => process.stderr.write(`${message}\n`));
     this.child = spawn(binary, [
@@ -42,7 +57,7 @@ class OpenDmxFtdiDriver {
     });
   }
 
-  update(channels) {
+  update(channels: DmxChannels) {
     const pairs = Object.entries(channels).flatMap(([channel, value]) => [channel, value]);
     this.child.stdin.write(`setmany ${pairs.join(' ')}\n`);
   }
@@ -56,3 +71,5 @@ class OpenDmxFtdiDriver {
 }
 
 module.exports = OpenDmxFtdiDriver;
+
+export {};

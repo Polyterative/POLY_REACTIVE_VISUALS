@@ -34,7 +34,10 @@ Keep test intensity low. The preferred ready/idle state is pulsing white at `0.0
 ```sh
 cd dmx-bridge
 pnpm install
+pnpm typecheck
 ```
+
+The CLI scripts are authored in TypeScript and run from `dist/`; package scripts build automatically before starting.
 
 On macOS, install native dependencies for the QLC+-style libftdi path:
 
@@ -114,9 +117,9 @@ The bridge stays modular: Ableton Link is not embedded in the DMX output process
 
 ```text
 Ableton Link network
-  -> scripts/link-clock-to-osc.js
+  -> scripts/link-clock-to-osc.ts
   -> OSC /clock/step on 127.0.0.1:9101
-  -> scripts/clocked-hsi-sequencer.js
+  -> scripts/clocked-hsi-sequencer.ts
   -> OSC /dmx/setmany on 127.0.0.1:9000
   -> DMX bridge
 ```
@@ -207,7 +210,7 @@ The packaged `dmx` Open DMX USB driver and the Node `serialport` raw driver did 
 QLC+ works because, on macOS, it uses libftdi/libusb instead of a normal serial-port abstraction for Enttec Open DMX USB. This PoC follows that approach with:
 
 - `native/open-dmx-ftdi.c`
-- `src/open-dmx-ftdi-driver.js`
+- `src/open-dmx-ftdi-driver.ts`
 - `pnpm start:open-ftdi`
 
 The Enttec Open DMX USB requires the host process to continuously generate the DMX stream. If the bridge stops, the DMX signal stops.

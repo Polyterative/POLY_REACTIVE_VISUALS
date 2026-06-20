@@ -4,7 +4,7 @@
 # What is this?
 
 This project is a conformable setup to work with `three.js` and `rxjs` in an `angular` environment and philosophy.
-You also can hook it up with `OSC` via the websocket server (`osc-server/bridge.js`).
+You also can hook it up with `OSC` via the websocket server (`osc-server/bridge.ts`).
 
 This allows you to build audio visualisations with the help of `OSC`, `three.js` and `rxjs` using a very **productive** workflow.
 
@@ -17,8 +17,7 @@ Run `ng serve` for a dev server. Navigate to `http://localhost:4200/`. The app w
 
 ## OSC ([Open Sound Control](https://en.wikipedia.org/wiki/Open_Sound_Control?oldformat=true)) server
 
-Run `osc-server/bridge.js`. Needed only for `OSC` functionality. Remember to install the
-dependencies before running.
+Run `npm start` from `osc-server` after installing dependencies. Needed only for `OSC` functionality.
 
 ## Build production
 
@@ -27,4 +26,3 @@ Run `ng build` to build the project. The build artifacts will be stored in the `
 
 ## [![Repography logo](https://images.repography.com/logo.svg)](https://repography.com) / Structure
 [![Structure](https://images.repography.com/36404304/Polyterative/POLY_REACTIVE_VISUALS/structure/DJhyUHnEeu2sVvTutQewq2EPwWkJDmX2O29DLrhPRww/VB-lzzOJWu6xD1P9Hb3_zR1_nxgyEqULaofjKR9YH2Q_table.svg)](https://github.com/Polyterative/POLY_REACTIVE_VISUALS)
-

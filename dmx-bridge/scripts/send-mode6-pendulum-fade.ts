@@ -51,13 +51,13 @@ function pushPulsing(values, fixture, intensity, runValue) {
 }
 
 async function initializeFx() {
-  const startValues = [];
+  const startValues: number[] = [];
   pushPulsing(startValues, fixtures[0], highIntensity, 255);
   pushPulsing(startValues, fixtures[1], lowIntensity, 255);
   await sendSetMany(startValues);
   await new Promise((resolve) => setTimeout(resolve, 150));
 
-  const loopValues = [];
+  const loopValues: number[] = [];
   pushPulsing(loopValues, fixtures[0], highIntensity, 0);
   pushPulsing(loopValues, fixtures[1], lowIntensity, 0);
   await sendSetMany(loopValues);
@@ -85,7 +85,7 @@ async function fadeHalfCycle(reverse) {
 }
 
 async function setReadyState() {
-  const values = [];
+  const values: number[] = [];
   for (const fixture of fixtures) {
     values.push(
       fixture.base, toDmxIntensity(0.01),
@@ -123,3 +123,5 @@ run().catch((error) => {
   client.close();
   process.exit(1);
 });
+
+export {};

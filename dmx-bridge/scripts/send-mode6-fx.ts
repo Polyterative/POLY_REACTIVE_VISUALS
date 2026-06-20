@@ -65,3 +65,5 @@ function sendNext(index) {
 }
 
 sendNext(0);
+
+export {};

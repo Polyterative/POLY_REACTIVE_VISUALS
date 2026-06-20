@@ -35,7 +35,7 @@ function valuesForFixture(fixture, runValue) {
 }
 
 function readyValues(runValue) {
-  const values = [];
+  const values: number[] = [];
   for (const fixture of fixtures) {
     values.push(
       fixture.base, toDmxIntensity(0.01),
@@ -89,3 +89,5 @@ run().catch((error) => {
   client.close();
   process.exit(1);
 });
+
+export {};

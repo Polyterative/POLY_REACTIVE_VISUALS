@@ -27,7 +27,7 @@ const bases = [1, 8];
 const dmxIntensity = clampByte(intensity * 255);
 
 function valuesFor(runValue) {
-  const values = [];
+  const values: number[] = [];
   for (const base of bases) {
     values.push(
       base, dmxIntensity,
@@ -50,3 +50,5 @@ client.send('/dmx/setmany', ...valuesFor(255), () => {
     });
   }, 250);
 });
+
+export {};

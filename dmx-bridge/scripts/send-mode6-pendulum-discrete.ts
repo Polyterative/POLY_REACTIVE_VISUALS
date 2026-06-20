@@ -40,13 +40,13 @@ function sendSetMany(values) {
 }
 
 async function initializeFx() {
-  const values = [];
+  const values: number[] = [];
   pushPulsing(values, fixtures[0], highIntensity, 255);
   pushPulsing(values, fixtures[1], lowIntensity, 255);
   await sendSetMany(values);
   await new Promise((resolve) => setTimeout(resolve, 150));
 
-  const loopValues = [];
+  const loopValues: number[] = [];
   pushPulsing(loopValues, fixtures[0], highIntensity, 0);
   pushPulsing(loopValues, fixtures[1], lowIntensity, 0);
   await sendSetMany(loopValues);
@@ -60,7 +60,7 @@ async function sendIntensityStep(leftHigh) {
 }
 
 async function setReadyState() {
-  const values = [];
+  const values: number[] = [];
   for (const fixture of fixtures) {
     values.push(
       fixture.base, toDmxIntensity(0.01),
@@ -98,3 +98,5 @@ run().catch((error) => {
   client.close();
   process.exit(1);
 });
+
+export {};

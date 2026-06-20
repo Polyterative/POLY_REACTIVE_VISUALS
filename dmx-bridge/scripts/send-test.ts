@@ -12,3 +12,5 @@ client.send(address, ...messageValues, () => {
   console.log(`Sent ${address} ${messageValues.join(' ')} to ${host}:${port}`);
   client.close();
 });
+
+export {};

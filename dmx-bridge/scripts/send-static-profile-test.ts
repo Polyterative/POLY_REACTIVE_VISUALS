@@ -19,7 +19,9 @@ function toDmxIntensity(value) {
   return clampByte(value * 255);
 }
 
-const hsiFrames = [
+type StaticFrame = [string, number[]];
+
+const hsiFrames: StaticFrame[] = [
   ['red', [toDmxIntensity(intensity), 0, 255, 0, 0, 0]],
   ['green', [toDmxIntensity(intensity), 85, 255, 0, 0, 0]],
   ['blue', [toDmxIntensity(intensity), 170, 255, 0, 0, 0]],
@@ -27,7 +29,7 @@ const hsiFrames = [
   ['white-low-sat', [toDmxIntensity(intensity), 0, 0, 0, 0, 0]],
 ];
 
-const rgbFrames = [
+const rgbFrames: StaticFrame[] = [
   ['red', [toDmxIntensity(intensity), 255, 0, 0, 0, 0, 0]],
   ['green', [toDmxIntensity(intensity), 0, 255, 0, 0, 0, 0]],
   ['blue', [toDmxIntensity(intensity), 0, 0, 255, 0, 0, 0]],
@@ -35,15 +37,15 @@ const rgbFrames = [
   ['white', [toDmxIntensity(intensity), 255, 255, 255, 0, 0, 0]],
 ];
 
-function frameToSetMany(frame) {
-  const values = [];
+function frameToSetMany(frame: number[]) {
+  const values: number[] = [];
   frame.forEach((value, index) => {
     values.push(base + index, value);
   });
   return values;
 }
 
-function sendSetMany(values) {
+function sendSetMany(values: number[]) {
   return new Promise((resolve) => {
     client.send('/dmx/setmany', ...values, resolve);
   });
@@ -74,3 +76,5 @@ run().catch((error) => {
   client.close();
   process.exit(1);
 });
+
+export {};
