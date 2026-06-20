@@ -14,8 +14,11 @@
 #define DMX_CHANNELS 512
 #define DMX_BREAK_US 110
 #define DMX_MAB_US 16
+#define DMX_LATE_WARN_US 8000
 
 static volatile sig_atomic_t keep_running = 1;
+
+static void apply_stdin_command(char *line, unsigned char *frame);
 
 static void on_signal(int signal_number) {
   (void)signal_number;
@@ -166,6 +169,44 @@ static int send_frame(struct ftdi_context *ftdi, unsigned char *frame, int frame
   return 1;
 }
 
+static int read_stdin_commands(unsigned char *frame, int wait_us, int *has_frame_data) {
+  fd_set read_fds;
+  FD_ZERO(&read_fds);
+  FD_SET(STDIN_FILENO, &read_fds);
+  struct timeval timeout;
+  timeout.tv_sec = wait_us / 1000000;
+  timeout.tv_usec = wait_us % 1000000;
+
+  int ready = select(STDIN_FILENO + 1, &read_fds, NULL, NULL, &timeout);
+  if (ready < 0) {
+    if (errno != EINTR) {
+      fprintf(stderr, "select failed: %s\n", strerror(errno));
+    }
+    return ready;
+  }
+
+  if (ready == 0 || !FD_ISSET(STDIN_FILENO, &read_fds)) {
+    return 0;
+  }
+
+  char line[128];
+  do {
+    if (fgets(line, sizeof(line), stdin) == NULL) {
+      keep_running = 0;
+      return -1;
+    }
+    apply_stdin_command(line, frame);
+    *has_frame_data = 1;
+
+    struct timeval zero_timeout = {0, 0};
+    FD_ZERO(&read_fds);
+    FD_SET(STDIN_FILENO, &read_fds);
+    ready = select(STDIN_FILENO + 1, &read_fds, NULL, NULL, &zero_timeout);
+  } while (keep_running && ready > 0 && FD_ISSET(STDIN_FILENO, &read_fds));
+
+  return 1;
+}
+
 static void apply_stdin_command(char *line, unsigned char *frame) {
   char command[32] = {0};
   int a = 0;
@@ -307,6 +348,8 @@ int main(int argc, char **argv) {
   int frame_size = channels + 1;
   int frame_time_us = 1000000 / fps;
   long end_time = now_ms() + (seconds * 1000L);
+  int has_frame_data = !stdin_mode;
+  unsigned long frame_count = 0;
 
   if (stdin_mode) {
     printf("Open DMX FTDI serial=%s channels=%d fps=%d stdin=true\n", serial, channels, fps);
@@ -319,59 +362,45 @@ int main(int argc, char **argv) {
   }
 
   while (keep_running && (stdin_mode || now_ms() < end_time)) {
+    if (stdin_mode && !has_frame_data) {
+      read_stdin_commands(frame, frame_time_us, &has_frame_data);
+      continue;
+    }
+
+    if (stdin_mode) {
+      read_stdin_commands(frame, 0, &has_frame_data);
+    }
+
     long before = now_ms();
     if (!send_frame(ftdi, frame, frame_size)) {
       ftdi_usb_close(ftdi);
       ftdi_free(ftdi);
       return 1;
     }
+    frame_count++;
 
     if (stdin_mode) {
       long elapsed_us = (now_ms() - before) * 1000L;
-      int wait_us = elapsed_us < frame_time_us ? frame_time_us - (int)elapsed_us : 0;
-      fd_set read_fds;
-      FD_ZERO(&read_fds);
-      FD_SET(STDIN_FILENO, &read_fds);
-      struct timeval timeout;
-      timeout.tv_sec = wait_us / 1000000;
-      timeout.tv_usec = wait_us % 1000000;
-
-      int ready = select(STDIN_FILENO + 1, &read_fds, NULL, NULL, &timeout);
-      if (ready > 0 && FD_ISSET(STDIN_FILENO, &read_fds)) {
-        char line[128];
-        if (fgets(line, sizeof(line), stdin) == NULL) {
-          keep_running = 0;
-        } else {
-          apply_stdin_command(line, frame);
+      if (elapsed_us > frame_time_us + DMX_LATE_WARN_US) {
+        fprintf(stderr, "DMX frame late: frame=%lu elapsed_us=%ld target_us=%d\n", frame_count, elapsed_us, frame_time_us);
+      }
+      while (keep_running) {
+        elapsed_us = (now_ms() - before) * 1000L;
+        if (elapsed_us >= frame_time_us) {
+          break;
         }
 
-        while (keep_running) {
-          struct timeval zero_timeout = {0, 0};
-          FD_ZERO(&read_fds);
-          FD_SET(STDIN_FILENO, &read_fds);
-          int more = select(STDIN_FILENO + 1, &read_fds, NULL, NULL, &zero_timeout);
-          if (more <= 0 || !FD_ISSET(STDIN_FILENO, &read_fds)) {
-            break;
-          }
-          if (fgets(line, sizeof(line), stdin) == NULL) {
-            keep_running = 0;
-            break;
-          }
-          apply_stdin_command(line, frame);
-        }
+        read_stdin_commands(frame, frame_time_us - (int)elapsed_us, &has_frame_data);
       }
     } else {
       long elapsed_us = (now_ms() - before) * 1000L;
+      if (elapsed_us > frame_time_us + DMX_LATE_WARN_US) {
+        fprintf(stderr, "DMX frame late: frame=%lu elapsed_us=%ld target_us=%d\n", frame_count, elapsed_us, frame_time_us);
+      }
       if (elapsed_us < frame_time_us) {
         usleep((useconds_t)(frame_time_us - elapsed_us));
       }
     }
-  }
-
-  memset(frame, 0, sizeof(frame));
-  for (int i = 0; i < fps / 2; i++) {
-    send_frame(ftdi, frame, frame_size);
-    usleep((useconds_t)frame_time_us);
   }
 
   ftdi_usb_close(ftdi);

@@ -64,12 +64,14 @@ class OpenDmxFtdiDriver {
 
   update(channels: DmxChannels) {
     const pairs = Object.entries(channels).flatMap(([channel, value]) => [channel, value]);
-    this.child.stdin.write(`setmany ${pairs.join(' ')}\n`);
+    const ok = this.child.stdin.write(`setmany ${pairs.join(' ')}\n`);
+    if (!ok) {
+      this.logError('open-dmx-ftdi stdin backpressure; DMX commands are being produced faster than the helper can consume them');
+    }
   }
 
   close() {
     if (!this.child.killed) {
-      this.child.stdin.write('blackout\n');
       this.child.kill('SIGTERM');
     }
   }

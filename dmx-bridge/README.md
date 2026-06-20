@@ -57,6 +57,8 @@ This starts:
 
 All three processes run through `tsx watch`, so TypeScript source edits restart the affected process automatically without a manual rebuild/restart.
 
+On every bridge startup or watch restart, the DMX bridge first shows a one-second white startup cue before it opens the OSC listener. This makes restarts visible on the fixtures and prevents clock/sequencer events from immediately hiding the restart.
+
 For safe development without Ableton Link or DMX hardware output:
 
 ```sh

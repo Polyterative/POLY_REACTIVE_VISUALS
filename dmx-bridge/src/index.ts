@@ -14,6 +14,8 @@ const READY_PRESET = {
   select: 55,
   params: [0, 128, 128, 20],
 };
+const STARTUP_CUE_MS = 1000;
+const STARTUP_CUE_INTENSITY = 26;
 const MODE_6_EFFECTS: Array<[number, string]> = [
   [0, 'Paparazzi'],
   [10, 'Lightning'],
@@ -376,6 +378,50 @@ function buildMode6PresetChannels(config: BridgeConfig, preset: typeof READY_PRE
   return channels;
 }
 
+function buildStartupCueChannels(config: BridgeConfig) {
+  const channels: DmxChannels = {};
+
+  for (const fixture of Object.values(config.fixtures)) {
+    const base = fixture.baseChannel;
+    if (fixture.channels.intensity) {
+      channels[base + fixture.channels.intensity - 1] = STARTUP_CUE_INTENSITY;
+    }
+    if (fixture.channels.fxRun && fixture.channels.fxSelect) {
+      channels[base + fixture.channels.fxRun - 1] = 0;
+      channels[base + fixture.channels.fxSelect - 1] = READY_PRESET.select;
+      channels[base + fixture.channels.fxParam1 - 1] = READY_PRESET.params[0];
+      channels[base + fixture.channels.fxParam2 - 1] = READY_PRESET.params[1];
+      channels[base + fixture.channels.fxParam3 - 1] = READY_PRESET.params[2];
+      channels[base + fixture.channels.fxParam4 - 1] = READY_PRESET.params[3];
+    }
+    if (fixture.channels.hue && fixture.channels.saturation) {
+      channels[base + fixture.channels.hue - 1] = 0;
+      channels[base + fixture.channels.saturation - 1] = 0;
+    }
+    if (fixture.channels.cctRgbCrossfade) {
+      channels[base + fixture.channels.cctRgbCrossfade - 1] = 255;
+    }
+    if (fixture.channels.red) {
+      channels[base + fixture.channels.red - 1] = 255;
+    }
+    if (fixture.channels.green) {
+      channels[base + fixture.channels.green - 1] = 255;
+    }
+    if (fixture.channels.blue) {
+      channels[base + fixture.channels.blue - 1] = 255;
+    }
+    if (fixture.channels.strobe) {
+      channels[base + fixture.channels.strobe - 1] = 0;
+    }
+  }
+
+  return channels;
+}
+
+function delay(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function getMode6EffectName(value: number) {
   const match = [...MODE_6_EFFECTS].reverse().find(([start]) => value >= start);
   return match ? match[1] : `FX ${value}`;
@@ -561,7 +607,7 @@ function summarizeChannels(channels: DmxChannels) {
 }
 
 function shouldLogMessage(address: string) {
-  return !address.match(/^\/pt2c\/\d+\/rgb$/);
+  return address !== '/dmx/setmany' && !address.match(/^\/pt2c\/\d+\/rgb$/);
 }
 
 function start() {
@@ -572,7 +618,7 @@ function start() {
   const dashboard = new TerminalDashboard(args.ui !== false && process.stdout.isTTY && process.stdin.isTTY);
   let dmxOutput = createDmxUniverse(config, args, dashboard);
   const dmxState = new Array(Number(args.channels || config.dmx.channels || 512)).fill(0);
-  let server: import('node-osc').Server;
+  let server: import('node-osc').Server | undefined;
   let shuttingDown = false;
 
   function applyDmxUpdate(channels: DmxChannels, label?: string) {
@@ -652,33 +698,50 @@ function start() {
     }
   });
 
-  server = new osc.Server(oscPort, oscHost, () => {
-    dashboard.log(`OSC listening on ${oscHost}:${oscPort}`);
-    dashboard.log(`DMX universe "${dmxOutput.universeName}" using driver "${dmxOutput.driver}"`);
-    dashboard.update({ status: 'running' });
-  });
+  function startOscServer() {
+    const oscServer = new osc.Server(oscPort, oscHost, () => {
+      dashboard.log(`OSC listening on ${oscHost}:${oscPort}`);
+      dashboard.log(`DMX universe "${dmxOutput.universeName}" using driver "${dmxOutput.driver}"`);
+      dashboard.update({ status: 'running' });
+    });
+    server = oscServer;
 
-  server.on('message', (message) => {
-    const [address, ...messageArgs] = message;
+    oscServer.on('message', (message) => {
+      const [address, ...messageArgs] = message;
 
-    try {
-      const channels = handleMappedMessage(config, address, messageArgs);
-      if (!channels) {
-        dashboard.log(`Ignoring unmapped OSC address: ${address}`);
-        return;
+      try {
+        const channels = handleMappedMessage(config, address, messageArgs);
+        if (!channels) {
+          dashboard.log(`Ignoring unmapped OSC address: ${address}`);
+          return;
+        }
+
+        applyDmxUpdate(channels, 'running');
+        dashboard.update({
+          lastAddress: address,
+          lastArgs: JSON.stringify(messageArgs),
+        });
+        if (shouldLogMessage(address)) {
+          dashboard.log(`${address} ${JSON.stringify(messageArgs)} -> ${summarizeChannels(channels)}`);
+        }
+      } catch (error) {
+        dashboard.error(`Failed to handle OSC message ${address}: ${error instanceof Error ? error.message : String(error)}`);
       }
+    });
+  }
 
-      applyDmxUpdate(channels, 'running');
-      dashboard.update({
-        lastAddress: address,
-        lastArgs: JSON.stringify(messageArgs),
-      });
-      if (shouldLogMessage(address)) {
-        dashboard.log(`${address} ${JSON.stringify(messageArgs)} -> ${summarizeChannels(channels)}`);
-      }
-    } catch (error) {
-      dashboard.error(`Failed to handle OSC message ${address}: ${error instanceof Error ? error.message : String(error)}`);
+  async function runStartupCue() {
+    applyDmxUpdate(buildStartupCueChannels(config), 'startup cue: white');
+    dashboard.log(`Startup cue: white for ${STARTUP_CUE_MS}ms before OSC listening`);
+    await delay(STARTUP_CUE_MS);
+    if (!shuttingDown) {
+      startOscServer();
     }
+  }
+
+  runStartupCue().catch((error) => {
+    dashboard.error(`Startup cue failed: ${error instanceof Error ? error.message : String(error)}`);
+    shutdown();
   });
 
   function shutdown() {
