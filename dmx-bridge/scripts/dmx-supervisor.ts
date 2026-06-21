@@ -108,6 +108,15 @@ interface SequencerConfig {
   lfoHueAmount?: number;
   lfoHueMemoryRate?: number;
   lfoSilenceMs?: number;
+  hsiRenderFps?: number;
+  hsiIntensityAttackMs?: number;
+  hsiIntensityReleaseMs?: number;
+  hsiHueSlewMs?: number;
+  hsiSaturationSlewMs?: number;
+  hsiLiveAccentReleaseMs?: number;
+  hsiBaseIntensityScale?: number;
+  hsiLiveKickAmount?: number;
+  hsiLivePercussionAmount?: number;
   ignorePlay?: boolean;
   quietPatterns?: string[];
 }
@@ -382,6 +391,31 @@ function validateVariant(config: SupervisorConfig, variantName: string, variant:
   if ((variant.sequencer.lfoSilenceMs ?? 0) < 0) {
     throw new Error('sequencer.lfoSilenceMs must be greater than or equal to 0');
   }
+  const hsiRenderFps = variant.sequencer.hsiRenderFps ?? 0;
+  if (hsiRenderFps < 0 || !Number.isFinite(hsiRenderFps)) {
+    throw new Error('sequencer.hsiRenderFps must be greater than or equal to 0');
+  }
+  if (hsiRenderFps > maxFps) {
+    throw new Error(`sequencer.hsiRenderFps=${hsiRenderFps} exceeds safety.maxFps=${maxFps}`);
+  }
+  if ((variant.sequencer.hsiIntensityAttackMs ?? 0) < 0) {
+    throw new Error('sequencer.hsiIntensityAttackMs must be greater than or equal to 0');
+  }
+  if ((variant.sequencer.hsiIntensityReleaseMs ?? 0) < 0) {
+    throw new Error('sequencer.hsiIntensityReleaseMs must be greater than or equal to 0');
+  }
+  if ((variant.sequencer.hsiHueSlewMs ?? 0) < 0) {
+    throw new Error('sequencer.hsiHueSlewMs must be greater than or equal to 0');
+  }
+  if ((variant.sequencer.hsiSaturationSlewMs ?? 0) < 0) {
+    throw new Error('sequencer.hsiSaturationSlewMs must be greater than or equal to 0');
+  }
+  if ((variant.sequencer.hsiLiveAccentReleaseMs ?? 0) < 0) {
+    throw new Error('sequencer.hsiLiveAccentReleaseMs must be greater than or equal to 0');
+  }
+  assertUnitRange(variant.sequencer.hsiBaseIntensityScale ?? 1, 'sequencer.hsiBaseIntensityScale');
+  assertUnitRange(variant.sequencer.hsiLiveKickAmount ?? 0, 'sequencer.hsiLiveKickAmount');
+  assertUnitRange(variant.sequencer.hsiLivePercussionAmount ?? variant.sequencer.percussionAccentAmount ?? 0, 'sequencer.hsiLivePercussionAmount');
 
   if (variant.clock.port !== variant.sequencer.listenPort) {
     throw new Error(`clock.port=${variant.clock.port} must match sequencer.listenPort=${variant.sequencer.listenPort}`);
@@ -530,6 +564,15 @@ function buildSequencerArgs(sequencer: SequencerConfig): string[] {
   pushFlag(args, '--lfo-hue-amount', sequencer.lfoHueAmount);
   pushFlag(args, '--lfo-hue-memory-rate', sequencer.lfoHueMemoryRate);
   pushFlag(args, '--lfo-silence-ms', sequencer.lfoSilenceMs);
+  pushFlag(args, '--hsi-render-fps', sequencer.hsiRenderFps);
+  pushFlag(args, '--hsi-intensity-attack-ms', sequencer.hsiIntensityAttackMs);
+  pushFlag(args, '--hsi-intensity-release-ms', sequencer.hsiIntensityReleaseMs);
+  pushFlag(args, '--hsi-hue-slew-ms', sequencer.hsiHueSlewMs);
+  pushFlag(args, '--hsi-saturation-slew-ms', sequencer.hsiSaturationSlewMs);
+  pushFlag(args, '--hsi-live-accent-release-ms', sequencer.hsiLiveAccentReleaseMs);
+  pushFlag(args, '--hsi-base-intensity-scale', sequencer.hsiBaseIntensityScale);
+  pushFlag(args, '--hsi-live-kick-amount', sequencer.hsiLiveKickAmount);
+  pushFlag(args, '--hsi-live-percussion-amount', sequencer.hsiLivePercussionAmount);
   if (sequencer.ignorePlay) {
     args.push('--ignore-play');
   }

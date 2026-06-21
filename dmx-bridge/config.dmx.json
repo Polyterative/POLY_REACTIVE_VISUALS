@@ -47,7 +47,6 @@
         "seed": 47,
         "transitionFrames": 1,
         "startupCueMs": 0,
-        "diagnostic": "fixed-blue",
         "mode6Bases": [1, 8],
         "mode6Intensity": 0.1,
         "mode6MemoryRate": 0,
@@ -76,6 +75,15 @@
         "lfoHueAmount": 0.3,
         "lfoHueMemoryRate": 0.18,
         "lfoSilenceMs": 0,
+        "hsiRenderFps": 30,
+        "hsiIntensityAttackMs": 35,
+        "hsiIntensityReleaseMs": 110,
+        "hsiHueSlewMs": 130,
+        "hsiSaturationSlewMs": 120,
+        "hsiLiveAccentReleaseMs": 90,
+        "hsiBaseIntensityScale": 0.35,
+        "hsiLiveKickAmount": 0.9,
+        "hsiLivePercussionAmount": 0.12,
         "quietPatterns": ["^DMX step="]
       }
     },
@@ -108,7 +116,6 @@
         "seed": 47,
         "transitionFrames": 1,
         "startupCueMs": 0,
-        "diagnostic": "fixed-blue",
         "mode6Bases": [1, 8],
         "mode6Intensity": 0.1,
         "mode6MemoryRate": 0,
@@ -137,6 +144,15 @@
         "lfoHueAmount": 0.3,
         "lfoHueMemoryRate": 0.18,
         "lfoSilenceMs": 0,
+        "hsiRenderFps": 30,
+        "hsiIntensityAttackMs": 35,
+        "hsiIntensityReleaseMs": 110,
+        "hsiHueSlewMs": 130,
+        "hsiSaturationSlewMs": 120,
+        "hsiLiveAccentReleaseMs": 90,
+        "hsiBaseIntensityScale": 0.35,
+        "hsiLiveKickAmount": 0.9,
+        "hsiLivePercussionAmount": 0.12,
         "quietPatterns": ["^DMX step="]
       }
     }

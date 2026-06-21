@@ -52,7 +52,8 @@ Runtime settings that used to live only in package script positional arguments a
 
 - Ableton Link clock OSC output: `127.0.0.1:9101`
 - OSC-to-DMX bridge: `127.0.0.1:9000`, `open-dmx-ftdi`, serial `B0011U7V`, 30 FPS
-- HSI fixture 3 at DMX address `015`, fixed-blue diagnostic sequence with all steps available for kick-envelope learning
+- HSI fixture 3 at DMX address `015`, deterministic 8-step HSI sequence with all steps available for kick-envelope learning
+- HSI fixture 3 also uses a 30 FPS render layer: 8 musical steps set the base HSI target, learned base intensity is scaled down for headroom, while kick/percussion OSC can move intensity inside each step and hue/saturation slew smoothly between step targets
 - Mode 6 fixtures at bases `1,8`, currently testing identical step-1 and step-2 FX triggers plus probability-gated random steps
 - Safety caps for bridge FPS and HSI/Mode 6 intensity
 
@@ -96,6 +97,7 @@ This starts:
 
 Ableton Link transport is authoritative in this live stack: when Ableton is stopped, the sequencer does not advance light steps and sends a full Mode 6 blackout for fixtures 1 and 2 so latched PT2c system FX do not keep animating.
 The live stack currently runs 8 light steps per 4/4 Ableton bar, so each step lands on an eighth-note division.
+Fixture 3 keeps that 8-step musical structure, but the sequencer can render HSI continuously at the DMX frame budget. The step target provides the fixed/base color intent, while live OSC envelopes add short intensity movement inside the step before the bridge/native driver output the latest rendered DMX frame.
 
 The supervisor can watch source and config files, then restart the full clock/bridge/sequencer stack after a debounced change. Live testing currently disables this watcher in `config.dmx.json` so file edits do not create surprise lighting restarts.
 

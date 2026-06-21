@@ -33,6 +33,15 @@ const lfoAddress = getStringFlag('--lfo-address', '/lfo/1');
 const lfoHueAmount = getNumberFlag('--lfo-hue-amount', 0);
 const lfoHueMemoryRate = getNumberFlag('--lfo-hue-memory-rate', kickMemoryRate);
 const lfoSilenceMs = getNumberFlag('--lfo-silence-ms', 0);
+const hsiRenderFps = getNumberFlag('--hsi-render-fps', 0);
+const hsiIntensityAttackMs = getNumberFlag('--hsi-intensity-attack-ms', 35);
+const hsiIntensityReleaseMs = getNumberFlag('--hsi-intensity-release-ms', 180);
+const hsiHueSlewMs = getNumberFlag('--hsi-hue-slew-ms', 180);
+const hsiSaturationSlewMs = getNumberFlag('--hsi-saturation-slew-ms', 120);
+const hsiLiveAccentReleaseMs = getNumberFlag('--hsi-live-accent-release-ms', hsiIntensityReleaseMs);
+const hsiBaseIntensityScale = getNumberFlag('--hsi-base-intensity-scale', 1);
+const hsiLiveKickAmount = getNumberFlag('--hsi-live-kick-amount', 0);
+const hsiLivePercussionAmount = getNumberFlag('--hsi-live-percussion-amount', percussionAccentAmount);
 const mode6Bases = parsePositiveIntegerList(getStringFlag('--mode6-bases', ''));
 const mode6ActiveStepNumbers = parseStepNumberSet(getStringFlag('--mode6-active-steps', ''));
 const mode6Intensity = getNumberFlag('--mode6-intensity', 0.10);
@@ -93,7 +102,15 @@ let intensitySourceBlend = 0;
 let mode6RetriggerId = 0;
 let currentMode6Select = MODE6_PULSING_SELECT;
 let mode6BlackoutLatched = false;
+let hsiRenderTimer: NodeJS.Timeout | null = null;
+let activeHsiStep: HsiStep | null = null;
+let renderedHsiStep: HsiStep | null = null;
+let lastHsiRenderAt = 0;
+let lastHsiPacket = '';
+let hsiLiveKickEnvelope = 0;
+let hsiLivePercussionEnvelope = 0;
 const activeRandomMode6Effects = new Map<number, number>();
+const hsiRendererEnabled = hsiRenderFps > 0;
 
 function mulberry32(initialSeed) {
   let value = initialSeed >>> 0;
@@ -120,6 +137,13 @@ function clampUnit(value: number) {
 
 function lerp(from: number, to: number, amount: number) {
   return from + ((to - from) * amount);
+}
+
+function smoothingAmount(deltaMs: number, timeMs: number) {
+  if (timeMs <= 0) {
+    return 1;
+  }
+  return clampUnit(1 - Math.exp(-deltaMs / timeMs));
 }
 
 function sequenceInitialIntensity() {
@@ -382,6 +406,42 @@ if (lfoHueMemoryRate < 0 || lfoHueMemoryRate > 1) {
 
 if (lfoSilenceMs < 0) {
   throw new Error('--lfo-silence-ms must be greater than or equal to 0');
+}
+
+if (hsiRenderFps < 0) {
+  throw new Error('--hsi-render-fps must be greater than or equal to 0');
+}
+
+if (hsiIntensityAttackMs < 0) {
+  throw new Error('--hsi-intensity-attack-ms must be greater than or equal to 0');
+}
+
+if (hsiIntensityReleaseMs < 0) {
+  throw new Error('--hsi-intensity-release-ms must be greater than or equal to 0');
+}
+
+if (hsiHueSlewMs < 0) {
+  throw new Error('--hsi-hue-slew-ms must be greater than or equal to 0');
+}
+
+if (hsiSaturationSlewMs < 0) {
+  throw new Error('--hsi-saturation-slew-ms must be greater than or equal to 0');
+}
+
+if (hsiLiveAccentReleaseMs < 0) {
+  throw new Error('--hsi-live-accent-release-ms must be greater than or equal to 0');
+}
+
+if (hsiBaseIntensityScale < 0 || hsiBaseIntensityScale > 1) {
+  throw new Error('--hsi-base-intensity-scale must be between 0 and 1');
+}
+
+if (hsiLiveKickAmount < 0 || hsiLiveKickAmount > 1) {
+  throw new Error('--hsi-live-kick-amount must be between 0 and 1');
+}
+
+if (hsiLivePercussionAmount < 0 || hsiLivePercussionAmount > 1) {
+  throw new Error('--hsi-live-percussion-amount must be between 0 and 1');
 }
 
 if (mode6Intensity < 0 || mode6Intensity > 1) {
@@ -653,6 +713,34 @@ function hsiValuesFor(step: HsiStep) {
   ];
 }
 
+function hsiTargetFor(step: HsiStep): HsiStep {
+  const memoryIntensity = (kickMemoryRate > 0 ? step.intensity : step.intensity * kickEnvelope) * hsiBaseIntensityScale;
+  const liveKickIntensity = hsiLiveKickEnvelope * hsiLiveKickAmount * stepIntensity;
+  const livePercussionIntensity = hsiLivePercussionEnvelope * hsiLivePercussionAmount * stepIntensity;
+  const outputIntensity = Math.min(stepIntensity, clampUnit(memoryIntensity + liveKickIntensity + livePercussionIntensity));
+
+  return {
+    index: step.index,
+    intensity: outputIntensity,
+    hue: step.hue,
+    saturation: step.saturation,
+  };
+}
+
+function hsiOnlyValuesFor(step: HsiStep) {
+  return [
+    base, toDMXIntensity(step.intensity),
+    base + 1, step.hue,
+    base + 2, step.saturation,
+  ];
+}
+
+function decayHsiLiveEnvelopes(deltaMs: number) {
+  const amount = smoothingAmount(deltaMs, hsiLiveAccentReleaseMs);
+  hsiLiveKickEnvelope = lerp(hsiLiveKickEnvelope, 0, amount);
+  hsiLivePercussionEnvelope = lerp(hsiLivePercussionEnvelope, 0, amount);
+}
+
 function mode6BlackoutValues() {
   return mode6Bases.flatMap((mode6Base) => [
     mode6Base, 0,
@@ -819,7 +907,7 @@ function mode6ValuesFor(step: HsiStep, runValue = 0) {
 
 function valuesFor(step: HsiStep, mode6RunValue = 0) {
   return [
-    ...hsiValuesFor(step),
+    ...(hsiRendererEnabled ? [] : hsiValuesFor(step)),
     ...mode6ValuesFor(step, mode6RunValue),
   ];
 }
@@ -833,8 +921,16 @@ function fixtureInitValues(step: HsiStep) {
 }
 
 function sendDMXStep(step: HsiStep, mode6RunValue = 0) {
+  const values = valuesFor(step, mode6RunValue);
+  if (values.length === 0) {
+    if (mode6Bases.length > 0 && !mode6ForceBlack && !mode6SimpleFirstHalf) {
+      mode6BlackoutLatched = !isMode6ActiveStep(step);
+    }
+    return Promise.resolve();
+  }
+
   return new Promise((resolve) => {
-    dmxClient.send('/dmx/setmany', ...valuesFor(step, mode6RunValue), () => {
+    dmxClient.send('/dmx/setmany', ...values, () => {
       if (mode6Bases.length > 0 && !mode6ForceBlack && !mode6SimpleFirstHalf) {
         mode6BlackoutLatched = !isMode6ActiveStep(step);
       }
@@ -868,6 +964,90 @@ function sendMode6Blackout() {
   });
 }
 
+function sendRenderedHsi(step: HsiStep) {
+  const values = hsiOnlyValuesFor(step);
+  const packet = values.join(',');
+  if (packet === lastHsiPacket) {
+    return;
+  }
+  lastHsiPacket = packet;
+  dmxClient.send('/dmx/setmany', ...values);
+}
+
+function sendHsiBlackout() {
+  hsiLiveKickEnvelope = 0;
+  hsiLivePercussionEnvelope = 0;
+  renderedHsiStep = {
+    index: activeHsiStep?.index ?? 0,
+    intensity: 0,
+    hue: 0,
+    saturation: 0,
+  };
+  sendRenderedHsi(renderedHsiStep);
+}
+
+function isHsiRendererTransportHeld() {
+  return !ignorePlayState && (lastPlayState === false || waitingForDownbeat);
+}
+
+function canApplyHsiLiveEnvelope() {
+  return hsiRendererEnabled && Boolean(activeHsiStep) && !isHsiRendererTransportHeld();
+}
+
+function renderHsiFrame() {
+  const now = Date.now();
+  const deltaMs = lastHsiRenderAt > 0 ? Math.max(1, now - lastHsiRenderAt) : 1000 / hsiRenderFps;
+  lastHsiRenderAt = now;
+
+  if (!activeHsiStep || isHsiRendererTransportHeld()) {
+    decayHsiLiveEnvelopes(deltaMs);
+    return;
+  }
+
+  const target = hsiTargetFor(activeHsiStep);
+  if (!renderedHsiStep) {
+    renderedHsiStep = target;
+    sendRenderedHsi(renderedHsiStep);
+    decayHsiLiveEnvelopes(deltaMs);
+    return;
+  }
+
+  const intensitySlewMs = target.intensity >= renderedHsiStep.intensity
+    ? hsiIntensityAttackMs
+    : hsiIntensityReleaseMs;
+  renderedHsiStep = {
+    index: target.index,
+    intensity: lerp(renderedHsiStep.intensity, target.intensity, smoothingAmount(deltaMs, intensitySlewMs)),
+    hue: interpolateHue(renderedHsiStep.hue, target.hue, smoothingAmount(deltaMs, hsiHueSlewMs)),
+    saturation: clampByte(lerp(renderedHsiStep.saturation, target.saturation, smoothingAmount(deltaMs, hsiSaturationSlewMs))),
+  };
+  sendRenderedHsi(renderedHsiStep);
+  decayHsiLiveEnvelopes(deltaMs);
+}
+
+function setActiveHsiStep(step: HsiStep) {
+  activeHsiStep = step;
+  if (hsiRendererEnabled) {
+    renderHsiFrame();
+  }
+}
+
+function startHsiRenderer() {
+  if (!hsiRendererEnabled || hsiRenderTimer) {
+    return;
+  }
+  const intervalMs = Math.max(1, Math.round(1000 / hsiRenderFps));
+  hsiRenderTimer = setInterval(renderHsiFrame, intervalMs);
+}
+
+function stopHsiRenderer() {
+  if (!hsiRenderTimer) {
+    return;
+  }
+  clearInterval(hsiRenderTimer);
+  hsiRenderTimer = null;
+}
+
 function cancelMode6RunReset() {
   mode6RetriggerId += 1;
 }
@@ -898,6 +1078,7 @@ async function sendStartupCue() {
     saturation: 0,
   };
   await sendFixtureInit(cue);
+  setActiveHsiStep(cue);
   lastSentStep = cue;
 }
 
@@ -917,6 +1098,13 @@ function interpolateStep(from: HsiStep, to: HsiStep, progress: number): HsiStep 
 
 async function transitionToStep(step: HsiStep, mode6RunValue = 0) {
   const currentTransitionId = ++transitionId;
+  if (hsiRendererEnabled) {
+    setActiveHsiStep(step);
+    await sendDMXStep(step, mode6RunValue);
+    lastSentStep = step;
+    return;
+  }
+
   if (!lastSentStep || transitionFrames <= 1 || transitionIntervalMs <= 0) {
     await sendDMXStep(step, mode6RunValue);
     lastSentStep = step;
@@ -950,6 +1138,7 @@ console.log(`Parameter locks ${parameterLocks.length > 0 ? parameterLocks.map((l
 console.log(`Intensity source switch every ${intensitySourceSwitchBeats} beats blendRate=${intensitySourceBlendRate} normalize=${intensityNormalize ? 'on' : 'off'}`);
 console.log(`LFO hue ${lfoHueAmount > 0 ? `enabled address=${lfoAddress} amount=${lfoHueAmount} memoryRate=${lfoHueMemoryRate}` : 'disabled'}`);
 console.log(`LFO stale timeout ${lfoSilenceMs > 0 ? `${lfoSilenceMs}ms` : 'disabled'}`);
+console.log(`HSI renderer ${hsiRendererEnabled ? `enabled fps=${hsiRenderFps} intensity attack/release=${hsiIntensityAttackMs}/${hsiIntensityReleaseMs}ms hue=${hsiHueSlewMs}ms sat=${hsiSaturationSlewMs}ms baseScale=${hsiBaseIntensityScale} live kick=${hsiLiveKickAmount} percussion=${hsiLivePercussionAmount} release=${hsiLiveAccentReleaseMs}ms` : 'disabled; HSI sends on clock steps'}`);
 console.log(`Diagnostic mode ${diagnosticMode || 'off'}`);
 console.log(`Transport gate ${ignorePlayState ? 'disabled; advancing even while stopped' : 'enabled; holding while stopped'}`);
 console.log(`Color slew ${transitionFrames} frames every ${transitionIntervalMs}ms`);
@@ -973,6 +1162,7 @@ async function startListening() {
   server = new osc.Server(listenPort, listenHost, () => {
     console.log('Waiting for /clock/step messages');
   });
+  startHsiRenderer();
 
   server.on('message', async (message) => {
     const [address, stepArg, stepsArg, beatArg, barArg, bpmArg, playArg] = message;
@@ -986,6 +1176,9 @@ async function startListening() {
         hadKickEnvelopeSinceStep = true;
         kickMessagesSinceLoop += 1;
         lastKickEnvelopeAt = Date.now();
+        if (canApplyHsiLiveEnvelope()) {
+          hsiLiveKickEnvelope = Math.max(hsiLiveKickEnvelope, kickEnvelope);
+        }
       }
       return;
     }
@@ -1001,6 +1194,9 @@ async function startListening() {
         hadPercussionEnvelopeSinceStep = true;
         percussionMessagesSinceLoop += 1;
         lastPercussionEnvelopeAt = Date.now();
+        if (canApplyHsiLiveEnvelope()) {
+          hsiLivePercussionEnvelope = Math.max(hsiLivePercussionEnvelope, percussionEnvelope);
+        }
       }
       return;
     }
@@ -1029,7 +1225,10 @@ async function startListening() {
         waitingForDownbeat = true;
         lastSequencePosition = -1;
         cancelMode6RunReset();
-        await sendMode6Blackout();
+        await Promise.all([
+          sendMode6Blackout(),
+          Promise.resolve(sendHsiBlackout()),
+        ]);
       }
       lastPlayState = isPlaying;
       console.log(`Clock transport ${isPlaying ? 'play' : 'stop'}`);
@@ -1087,6 +1286,7 @@ startListening().catch((error) => {
 });
 
 function shutdown() {
+  stopHsiRenderer();
   if (server) {
     server.close();
   }
