@@ -64,10 +64,15 @@ interface BridgeConfig {
   profiles: Record<string, { channels?: number }>;
   fixtures: Record<string, FixtureConfig>;
   mappings: Record<string, {
-    type?: 'direct' | 'range' | 'setmany' | 'rgb';
+    type?: 'direct' | 'range' | 'setmany' | 'rgb' | 'forward';
     fixture?: string;
     parameter?: string;
     input?: [number, number];
+    target?: {
+      host?: string;
+      port?: number;
+      address?: string;
+    };
   }>;
 }
 
@@ -607,7 +612,7 @@ function summarizeChannels(channels: DmxChannels) {
 }
 
 function shouldLogMessage(address: string) {
-  return address !== '/dmx/setmany' && !address.match(/^\/pt2c\/\d+\/rgb$/);
+  return address !== '/dmx/setmany' && address !== '/1' && !address.match(/^\/pt2c\/\d+\/rgb$/);
 }
 
 function start() {
@@ -619,6 +624,7 @@ function start() {
   let dmxOutput = createDmxUniverse(config, args, dashboard);
   const dmxState = new Array(Number(args.channels || config.dmx.channels || 512)).fill(0);
   let server: import('node-osc').Server | undefined;
+  const forwardClients = new Map<string, any>();
   let shuttingDown = false;
 
   function applyDmxUpdate(channels: DmxChannels, label?: string) {
@@ -706,10 +712,37 @@ function start() {
     });
     server = oscServer;
 
+    function forwardOscMessage(mapping: BridgeConfig['mappings'][string], fallbackAddress: string, messageArgs: OscValue[]) {
+      const targetHost = mapping.target?.host || '127.0.0.1';
+      const targetPort = Number(mapping.target?.port || 9101);
+      const targetAddress = mapping.target?.address || fallbackAddress;
+      const key = `${targetHost}:${targetPort}`;
+      let client = forwardClients.get(key);
+      if (!client) {
+        client = new osc.Client(targetHost, targetPort);
+        forwardClients.set(key, client);
+      }
+      client.send(targetAddress, ...messageArgs);
+    }
+
     oscServer.on('message', (message) => {
       const [address, ...messageArgs] = message;
 
       try {
+        const mapping = config.mappings[address];
+        if (mapping?.type === 'forward') {
+          forwardOscMessage(mapping, address, messageArgs);
+          dashboard.update({
+            status: 'running',
+            lastAddress: address,
+            lastArgs: JSON.stringify(messageArgs),
+          });
+          if (shouldLogMessage(address)) {
+            dashboard.log(`${address} ${JSON.stringify(messageArgs)} -> forwarded to ${mapping.target?.address || address}`);
+          }
+          return;
+        }
+
         const channels = handleMappedMessage(config, address, messageArgs);
         if (!channels) {
           dashboard.log(`Ignoring unmapped OSC address: ${address}`);
@@ -752,6 +785,9 @@ function start() {
     dashboard.log('Shutting down DMX bridge');
     if (server) {
       server.close();
+    }
+    for (const client of forwardClients.values()) {
+      client.close();
     }
     if (typeof dmxOutput.close === 'function') {
       dmxOutput.close();

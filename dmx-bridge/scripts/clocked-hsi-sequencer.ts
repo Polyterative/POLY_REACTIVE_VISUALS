@@ -14,6 +14,13 @@ const transitionFrames = getNumberFlag('--transition-frames', 6);
 const transitionIntervalMs = getNumberFlag('--transition-interval-ms', 40);
 const STARTUP_CUE_MS = 1000;
 const diagnosticMode = getStringFlag('--diagnostic', '');
+const blackStepNumbers = parseStepNumberSet(getStringFlag('--black-steps', ''));
+const kickAddress = getStringFlag('--kick-address', '/kick');
+const mode6Bases = parsePositiveIntegerList(getStringFlag('--mode6-bases', ''));
+const mode6ActiveStepNumbers = parseStepNumberSet(getStringFlag('--mode6-active-steps', ''));
+const mode6Intensity = getNumberFlag('--mode6-intensity', 0.10);
+const MODE6_PULSING_SELECT = 50;
+const MODE6_STATIC_PARAMS = [10, 0, 255, 0];
 
 const dmxClient = new osc.Client(dmxHost, dmxPort);
 let lastClockStep = -1;
@@ -22,6 +29,7 @@ let lastSentStep: HsiStep | null = null;
 let transitionId = 0;
 let server;
 let waitingForDownbeat = true;
+let kickEnvelope = 1;
 
 function mulberry32(initialSeed) {
   let value = initialSeed >>> 0;
@@ -40,6 +48,10 @@ function clampByte(value) {
 
 function toDmxIntensity(value) {
   return clampByte(value * 255);
+}
+
+function clampUnit(value: number) {
+  return Math.max(0, Math.min(1, value));
 }
 
 function getNumberFlag(name: string, defaultValue: number) {
@@ -70,6 +82,27 @@ function getStringFlag(name: string, defaultValue: string) {
   return value;
 }
 
+function parsePositiveIntegerList(value: string) {
+  const values: number[] = [];
+  if (!value) {
+    return values;
+  }
+
+  for (const segment of value.split(',')) {
+    const parsedValue = Number(segment.trim());
+    if (!Number.isInteger(parsedValue) || parsedValue < 1) {
+      throw new Error(`Expected ${value} to be a comma-separated list of positive integers`);
+    }
+    values.push(parsedValue);
+  }
+
+  return values;
+}
+
+function parseStepNumberSet(value: string) {
+  return new Set(parsePositiveIntegerList(value));
+}
+
 interface HsiStep {
   index: number;
   intensity: number;
@@ -77,24 +110,33 @@ interface HsiStep {
   saturation: number;
 }
 
-function withFinalStepWhite(stepsToNormalize: HsiStep[]): HsiStep[] {
+function normalizeSteps(stepsToNormalize: HsiStep[]): HsiStep[] {
   return stepsToNormalize.map((step, index) => {
-    if (index !== stepsToNormalize.length - 1) {
-      return step;
+    if (blackStepNumbers.has(index + 1)) {
+      return {
+        ...step,
+        intensity: 0,
+        hue: 0,
+        saturation: 0,
+      };
     }
 
-    return {
-      ...step,
-      hue: 0,
-      saturation: 0,
-    };
+    if (index === stepsToNormalize.length - 1) {
+      return {
+        ...step,
+        hue: 0,
+        saturation: 0,
+      };
+    }
+
+    return step;
   });
 }
 
 function createSteps(): HsiStep[] {
   if (diagnosticMode === 'fixed-hue') {
     const saturations = [200, 220, 240, 255];
-    return withFinalStepWhite(Array.from({ length: stepCount }, (_, index) => ({
+    return normalizeSteps(Array.from({ length: stepCount }, (_, index) => ({
       index,
       intensity: stepIntensity,
       hue: 0,
@@ -103,7 +145,7 @@ function createSteps(): HsiStep[] {
   }
 
   if (diagnosticMode === 'fixed-color') {
-    return withFinalStepWhite(Array.from({ length: stepCount }, (_, index) => ({
+    return normalizeSteps(Array.from({ length: stepCount }, (_, index) => ({
       index,
       intensity: stepIntensity,
       hue: 0,
@@ -112,7 +154,7 @@ function createSteps(): HsiStep[] {
   }
 
   const random = mulberry32(seed);
-  return withFinalStepWhite(Array.from({ length: stepCount }, (_, index) => ({
+  return normalizeSteps(Array.from({ length: stepCount }, (_, index) => ({
     index,
     intensity: stepIntensity,
     hue: clampByte(random() * 255),
@@ -122,18 +164,61 @@ function createSteps(): HsiStep[] {
 
 const steps: HsiStep[] = createSteps();
 
-function valuesFor(step: HsiStep) {
+function hsiValuesFor(step: HsiStep) {
   return [
-    base, toDmxIntensity(step.intensity),
+    base, toDmxIntensity(step.intensity * kickEnvelope),
     base + 1, step.hue,
     base + 2, step.saturation,
   ];
 }
 
+function mode6BlackoutValues() {
+  return mode6Bases.flatMap((mode6Base) => [
+    mode6Base, 0,
+    mode6Base + 1, 0,
+    mode6Base + 2, MODE6_PULSING_SELECT,
+    mode6Base + 3, MODE6_STATIC_PARAMS[0],
+    mode6Base + 4, MODE6_STATIC_PARAMS[1],
+    mode6Base + 5, 0,
+    mode6Base + 6, MODE6_STATIC_PARAMS[3],
+  ]);
+}
+
+function mode6ValuesFor(step: HsiStep) {
+  if (mode6Bases.length === 0) {
+    return [];
+  }
+
+  const isActiveStep = mode6ActiveStepNumbers.size === 0 || mode6ActiveStepNumbers.has(step.index + 1);
+  if (!isActiveStep) {
+    return mode6BlackoutValues();
+  }
+
+  return mode6Bases.flatMap((mode6Base) => {
+    return [
+      mode6Base, toDmxIntensity(mode6Intensity),
+      mode6Base + 1, 0,
+      mode6Base + 2, MODE6_PULSING_SELECT,
+      mode6Base + 3, MODE6_STATIC_PARAMS[0],
+      mode6Base + 4, step.hue,
+      mode6Base + 5, MODE6_STATIC_PARAMS[2],
+      mode6Base + 6, MODE6_STATIC_PARAMS[3],
+    ];
+  });
+}
+
+function valuesFor(step: HsiStep) {
+  return [
+    ...hsiValuesFor(step),
+    ...mode6ValuesFor(step),
+  ];
+}
+
 function fixtureInitValues(step: HsiStep) {
   return [
-    ...valuesFor(step),
+    ...hsiValuesFor(step),
     base + 5, 0,
+    ...mode6BlackoutValues(),
   ];
 }
 
@@ -204,10 +289,13 @@ async function transitionToStep(step: HsiStep) {
 
 console.log(`Clocked HSI sequencer listening on ${listenHost}:${listenPort}`);
 console.log(`DMX target ${dmxHost}:${dmxPort} base=${base} steps=${stepCount} intensity=${Math.round(stepIntensity * 100)}% minSat=${minSaturation} seed=${seed}`);
+console.log(`Kick envelope ${kickAddress} scales HSI intensity`);
 console.log(`Diagnostic mode ${diagnosticMode || 'off'}`);
 console.log(`Transport gate ${ignorePlayState ? 'disabled; advancing even while stopped' : 'enabled; holding while stopped'}`);
 console.log(`Color slew ${transitionFrames} frames every ${transitionIntervalMs}ms`);
 console.log(`Startup cue: white for ${STARTUP_CUE_MS}ms before clock listening`);
+console.log(`Black steps ${blackStepNumbers.size > 0 ? Array.from(blackStepNumbers).sort((a, b) => a - b).join(',') : 'none'}`);
+console.log(`Mode 6 bases ${mode6Bases.length > 0 ? mode6Bases.join(',') : 'none'} intensity=${Math.round(mode6Intensity * 100)}%`);
 for (const step of steps) {
   console.log(`Step ${step.index + 1}: intensity=${Math.round(step.intensity * 100)}% hue=${step.hue} saturation=${step.saturation}`);
 }
@@ -222,6 +310,14 @@ async function startListening() {
 
   server.on('message', async (message) => {
     const [address, stepArg, stepsArg, beatArg, barArg, bpmArg, playArg] = message;
+    if (address === kickAddress) {
+      const nextEnvelope = Number(stepArg);
+      if (Number.isFinite(nextEnvelope)) {
+        kickEnvelope = clampUnit(nextEnvelope);
+      }
+      return;
+    }
+
     if (address !== '/clock/step') {
       return;
     }

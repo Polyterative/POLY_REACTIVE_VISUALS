@@ -56,6 +56,7 @@ This starts:
 - `pnpm dev:seq:hsi:clocked` -> clocked HSI sequencer for fixture 3 at DMX address `015`
 
 Ableton Link transport is authoritative in this live stack: when Ableton is stopped, the sequencer holds the current DMX state and does not advance light steps.
+The live stack currently runs 8 light steps per 4/4 Ableton bar, so each step lands on an eighth-note division. Steps 2, 4, 6, and 8 are black/silent steps.
 
 All three processes run through `tsx watch`, so TypeScript source edits restart the affected process automatically without a manual rebuild/restart.
 

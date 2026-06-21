@@ -32,7 +32,7 @@ The native helper binary is generated at `dmx-bridge/native/open-dmx-ftdi` and i
 
 ### Development live stack
 
-Use the TypeScript watch workflow for day-to-day MX/DMX work:
+When the user asks to start the DMX/MX server, always start the full TypeScript watch workflow rather than the bridge alone. The live server must include the OSC-to-DMX bridge, the Ableton Link clock watcher, and the tablet UI stack.
 
 ```sh
 cd dmx-bridge
@@ -46,6 +46,21 @@ This starts:
 - OSC bridge listener: `127.0.0.1:9000`
 - Link clock OSC output: `127.0.0.1:9101`
 - FTDI serial: `B0011U7V`
+
+Also start the tablet-facing UI and websocket bridge:
+
+```sh
+cd osc-server
+npm start
+
+cd ..
+yarn start --host 0.0.0.0
+```
+
+This starts:
+
+- OSC websocket bridge for the tablet UI: `http://localhost:8081`
+- Angular tablet/control UI: `http://localhost:4200`
 
 For safe development without DMX hardware output:
 
@@ -67,6 +82,8 @@ Useful verification commands:
 ```sh
 ps -ax -o pid,ppid,command | grep -E 'dev:mx|concurrently|tsx.*(index|link-clock)|open-dmx-ftdi|src/index\.ts|link-clock-to-osc\.ts' | grep -v grep
 lsof -nP -iUDP:9000 2>/dev/null
+lsof -nP -iTCP:8081 -sTCP:LISTEN 2>/dev/null
+lsof -nP -iTCP:4200 -sTCP:LISTEN 2>/dev/null
 tail -80 /tmp/dmx-dev-mx.log
 ```
 
