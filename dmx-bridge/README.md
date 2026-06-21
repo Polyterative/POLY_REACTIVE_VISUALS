@@ -51,7 +51,7 @@ pnpm dev:dmx:supervised
 Runtime settings that used to live only in package script positional arguments are now in `config.dmx.json`, including:
 
 - Ableton Link clock OSC output: `127.0.0.1:9101`
-- OSC-to-DMX bridge: `127.0.0.1:9000`, `open-dmx-ftdi`, serial `B0011U7V`, currently trialing 40 FPS
+- OSC-to-DMX bridge: `127.0.0.1:9000`, `open-dmx-ftdi`, serial `B0011U7V`, currently trialing 38 FPS
 - HSI fixture 3 at DMX address `015`, deterministic 8-step HSI sequence with all steps available for kick-envelope learning
 - HSI fixture 3 also uses a DMX-rate render layer: 8 musical steps set the base HSI target, learned base intensity is scaled down for headroom, while kick/percussion OSC can move intensity inside each step and hue/saturation slew smoothly between step targets
 - Mode 6 fixtures at bases `1,8`, currently testing identical step-1 and step-2 FX triggers plus probability-gated random steps
