@@ -33,6 +33,18 @@ const lfoSilenceMs = getNumberFlag('--lfo-silence-ms', 1000);
 const mode6Bases = parsePositiveIntegerList(getStringFlag('--mode6-bases', ''));
 const mode6ActiveStepNumbers = parseStepNumberSet(getStringFlag('--mode6-active-steps', ''));
 const mode6Intensity = getNumberFlag('--mode6-intensity', 0.10);
+const mode6MemoryRate = getNumberFlag('--mode6-memory-rate', kickMemoryRate);
+const mode6FloorIntensity = getNumberFlag('--mode6-floor-intensity', 0.015);
+const mode6AccentAmount = getNumberFlag('--mode6-accent-amount', 0.45);
+const mode6PulseMin = getNumberFlag('--mode6-pulse-min', 38);
+const mode6PulseMax = getNumberFlag('--mode6-pulse-max', 110);
+const mode6RetriggerStepNumbers = parseStepNumberSet(getStringFlag('--mode6-retrigger-steps', '1'));
+const mode6RetriggerMs = getNumberFlag('--mode6-retrigger-ms', 150);
+const mode6StepEffects = parseStepEffectMap(getStringFlag('--mode6-step-effects', ''));
+const mode6SimpleFirstHalf = process.argv.includes('--mode6-simple-first-half');
+const mode6ForceBlack = process.argv.includes('--mode6-force-black');
+const mode6SimpleEffect = getNumberFlag('--mode6-simple-effect', 70);
+const mode6SimpleIntensity = getNumberFlag('--mode6-simple-intensity', mode6Intensity);
 const MODE6_PULSING_SELECT = 50;
 const MODE6_STATIC_PARAMS = [10, 0, 255, 0];
 
@@ -58,6 +70,8 @@ let lfoValue = 0.5;
 let lastLfoValueAt = 0;
 let lastSequencePosition = -1;
 let intensitySourceBlend = 0;
+let mode6RetriggerId = 0;
+let currentMode6Select = MODE6_PULSING_SELECT;
 
 function mulberry32(initialSeed) {
   let value = initialSeed >>> 0;
@@ -74,7 +88,7 @@ function clampByte(value) {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
 
-function toDmxIntensity(value) {
+function toDMXIntensity(value) {
   return clampByte(value * 255);
 }
 
@@ -137,6 +151,25 @@ function parsePositiveIntegerList(value: string) {
 
 function parseStepNumberSet(value: string) {
   return new Set(parsePositiveIntegerList(value));
+}
+
+function parseStepEffectMap(value: string) {
+  const stepEffects = new Map<number, number>();
+  if (!value) {
+    return stepEffects;
+  }
+
+  for (const segment of value.split(',')) {
+    const [stepSegment, effectSegment] = segment.split(':');
+    const step = Number(stepSegment?.trim());
+    const effect = Number(effectSegment?.trim());
+    if (!Number.isInteger(step) || step < 1 || !Number.isFinite(effect) || effect < 0 || effect > 255) {
+      throw new Error(`Expected ${value} to be a comma-separated list like 1:10,5:80`);
+    }
+    stepEffects.set(step, Math.round(effect));
+  }
+
+  return stepEffects;
 }
 
 interface HsiStep {
@@ -216,6 +249,7 @@ const baseHues = steps.map((step) => step.hue);
 const kickLoopSamples = new Array<number>(steps.length).fill(0);
 const percussionLoopSamples = new Array<number>(steps.length).fill(0);
 const lfoLoopSamples = new Array<number>(steps.length).fill(0.5);
+const mode6Memory = new Array<number>(steps.length).fill(mode6FloorIntensity);
 const parameterLocks: ParameterLock[] = [
   ...(percussionStepOneHueLockAmount > 0
     ? [{
@@ -276,6 +310,56 @@ if (lfoHueMemoryRate < 0 || lfoHueMemoryRate > 1) {
 
 if (lfoSilenceMs < 0) {
   throw new Error('--lfo-silence-ms must be greater than or equal to 0');
+}
+
+if (mode6Intensity < 0 || mode6Intensity > 1) {
+  throw new Error('--mode6-intensity must be between 0 and 1');
+}
+
+if (mode6MemoryRate < 0 || mode6MemoryRate > 1) {
+  throw new Error('--mode6-memory-rate must be between 0 and 1');
+}
+
+if (mode6FloorIntensity < 0 || mode6FloorIntensity > 1) {
+  throw new Error('--mode6-floor-intensity must be between 0 and 1');
+}
+
+if (mode6FloorIntensity > mode6Intensity) {
+  throw new Error('--mode6-floor-intensity must be less than or equal to --mode6-intensity');
+}
+
+if (mode6AccentAmount < 0 || mode6AccentAmount > 1) {
+  throw new Error('--mode6-accent-amount must be between 0 and 1');
+}
+
+if (mode6PulseMin < 0 || mode6PulseMin > 255) {
+  throw new Error('--mode6-pulse-min must be between 0 and 255');
+}
+
+if (mode6PulseMax < 0 || mode6PulseMax > 255) {
+  throw new Error('--mode6-pulse-max must be between 0 and 255');
+}
+
+if (mode6PulseMin > mode6PulseMax) {
+  throw new Error('--mode6-pulse-min must be less than or equal to --mode6-pulse-max');
+}
+
+if (mode6RetriggerMs < 0) {
+  throw new Error('--mode6-retrigger-ms must be greater than or equal to 0');
+}
+
+if (mode6SimpleEffect < 0 || mode6SimpleEffect > 255) {
+  throw new Error('--mode6-simple-effect must be between 0 and 255');
+}
+
+if (mode6SimpleIntensity < 0 || mode6SimpleIntensity > 1) {
+  throw new Error('--mode6-simple-intensity must be between 0 and 1');
+}
+
+for (const step of mode6StepEffects.keys()) {
+  if (step > stepCount) {
+    throw new Error(`--mode6-step-effects contains step ${step}, but step count is ${stepCount}`);
+  }
 }
 
 function canMemorizeStep(step: HsiStep) {
@@ -346,6 +430,26 @@ function applyLfoHueMemory() {
   console.log(`LFO hue memory learned loop -> ${hueState}`);
 }
 
+function applyMode6Memory() {
+  if (mode6Bases.length === 0 || mode6MemoryRate <= 0) {
+    return;
+  }
+
+  for (const step of steps) {
+    const sampledKick = clampUnit(kickLoopSamples[step.index] ?? 0);
+    const sampledPercussion = clampUnit(percussionLoopSamples[step.index] ?? 0);
+    const sampledEnvelope = Math.max(sampledKick, sampledPercussion);
+    const targetIntensity = lerp(mode6FloorIntensity, mode6Intensity, sampledEnvelope);
+
+    mode6Memory[step.index] = lerp(mode6Memory[step.index], targetIntensity, mode6MemoryRate);
+  }
+
+  const memoryState = mode6Memory
+    .map((value, index) => `${index + 1}:${Math.round(value * 255)}`)
+    .join(' ');
+  console.log(`Mode 6 shared memory learned loop -> ${memoryState}`);
+}
+
 function sourceSampleForParameterLock(lock: ParameterLock, stepIndex: number) {
   if (lock.source === 'percussion') {
     if (lock.sourceWindow === 'loopMax') {
@@ -406,7 +510,7 @@ function hsiValuesFor(step: HsiStep) {
   const memoryIntensity = kickMemoryRate > 0 ? step.intensity : step.intensity * kickEnvelope;
   const outputIntensity = clampUnit(memoryIntensity + (percussionAccent * percussionAccentAmount * stepIntensity));
   return [
-    base, toDmxIntensity(outputIntensity),
+    base, toDMXIntensity(outputIntensity),
     base + 1, step.hue,
     base + 2, step.saturation,
   ];
@@ -416,45 +520,136 @@ function mode6BlackoutValues() {
   return mode6Bases.flatMap((mode6Base) => [
     mode6Base, 0,
     mode6Base + 1, 0,
-    mode6Base + 2, MODE6_PULSING_SELECT,
-    mode6Base + 3, MODE6_STATIC_PARAMS[0],
-    mode6Base + 4, MODE6_STATIC_PARAMS[1],
+    mode6Base + 2, 0,
+    mode6Base + 3, 0,
+    mode6Base + 4, 0,
     mode6Base + 5, 0,
-    mode6Base + 6, MODE6_STATIC_PARAMS[3],
+    mode6Base + 6, 0,
   ]);
 }
 
-function mode6ValuesFor(step: HsiStep) {
+function mode6RunValues(runValue: number) {
+  return mode6Bases.flatMap((mode6Base) => [
+    mode6Base + 1, runValue,
+  ]);
+}
+
+function shouldRetriggerMode6(step: HsiStep) {
+  if (mode6ForceBlack) {
+    return false;
+  }
+
+  if (mode6SimpleFirstHalf) {
+    return mode6Bases.length > 0 && step.index === 0;
+  }
+
+  return mode6Bases.length > 0
+    && mode6RetriggerMs > 0
+    && (mode6RetriggerStepNumbers.has(step.index + 1) || mode6StepEffects.has(step.index + 1));
+}
+
+function mode6SelectForStep(step: HsiStep) {
+  const stepEffect = mode6StepEffects.get(step.index + 1);
+  if (stepEffect !== undefined) {
+    currentMode6Select = stepEffect;
+  }
+  return currentMode6Select;
+}
+
+function mode6ParamsFor(select: number, pulseShape: number, hue: number): number[] {
+  if (select === MODE6_PULSING_SELECT) {
+    return [pulseShape, hue, MODE6_STATIC_PARAMS[2], MODE6_STATIC_PARAMS[3]];
+  }
+
+  const presetParams: Record<number, number[]> = {
+    0: [80, 0, 0, 0],
+    10: [101, 0, 80, 0],
+    20: [10, 110, 0, 0],
+    30: [10, 60, 0, 40],
+    40: [0, 128, 120, 99],
+    60: [80, 0, 0, 0],
+    70: [255, 60, 0, 0],
+    80: [80, 0, 0, 0],
+  };
+  return presetParams[select] ?? [pulseShape, hue, MODE6_STATIC_PARAMS[2], MODE6_STATIC_PARAMS[3]];
+}
+
+function mode6SimpleFirstHalfValuesFor(step: HsiStep, runValue = 0) {
+  const firstBase = mode6Bases[0];
+  if (!firstBase) {
+    return [];
+  }
+
+  const active = step.index < Math.ceil(steps.length / 2);
+  const activeParams = mode6ParamsFor(mode6SimpleEffect, mode6PulseMax, 0);
+  const values = [
+    firstBase, active ? toDMXIntensity(mode6SimpleIntensity) : 0,
+    firstBase + 1, active ? runValue : 0,
+    firstBase + 2, mode6SimpleEffect,
+    firstBase + 3, activeParams[0],
+    firstBase + 4, activeParams[1],
+    firstBase + 5, activeParams[2],
+    firstBase + 6, activeParams[3],
+  ];
+
+  for (const mode6Base of mode6Bases.slice(1)) {
+    values.push(
+      mode6Base, 0,
+      mode6Base + 1, 0,
+      mode6Base + 2, mode6SimpleEffect,
+      mode6Base + 3, activeParams[0],
+      mode6Base + 4, activeParams[1],
+      mode6Base + 5, activeParams[2],
+      mode6Base + 6, activeParams[3],
+    );
+  }
+
+  return values;
+}
+
+function mode6ValuesFor(step: HsiStep, runValue = 0) {
   if (mode6Bases.length === 0) {
     return [];
   }
 
-  const isActiveStep = mode6ActiveStepNumbers.size === 0 || mode6ActiveStepNumbers.has(step.index + 1);
-  if (!isActiveStep) {
+  if (mode6ForceBlack) {
     return mode6BlackoutValues();
   }
 
-  const learnedScale = stepIntensity > 0 ? clampUnit(step.intensity / stepIntensity) : 0;
-  const accentScale = percussionAccent * percussionAccentAmount;
-  const outputMode6Intensity = kickMemoryRate > 0 ? mode6Intensity * clampUnit(learnedScale + accentScale) : mode6Intensity;
+  if (mode6SimpleFirstHalf) {
+    return mode6SimpleFirstHalfValuesFor(step, runValue);
+  }
+
+  const isActiveStep = mode6ActiveStepNumbers.size === 0 || mode6ActiveStepNumbers.has(step.index + 1);
+  const learnedIntensity = mode6MemoryRate > 0 ? mode6Memory[step.index] : mode6Intensity;
+  const liveAccent = Math.max(kickEnvelope, percussionAccent) * mode6AccentAmount;
+  const outputMode6Intensity = isActiveStep
+    ? clampUnit(Math.max(mode6FloorIntensity, learnedIntensity) + (liveAccent * mode6Intensity))
+    : mode6FloorIntensity;
+  const lfoOffset = Math.round((lfoValue - 0.5) * 32);
+  const mode6Hue = clampByte((step.hue + lfoOffset + 256) % 256);
+  const pulseAmount = mode6Intensity > 0 ? clampUnit(outputMode6Intensity / mode6Intensity) : 0;
+  const pulseShape = clampByte(lerp(mode6PulseMin, mode6PulseMax, pulseAmount));
+  const mode6Select = mode6SelectForStep(step);
+  const mode6Params = mode6ParamsFor(mode6Select, pulseShape, mode6Hue);
 
   return mode6Bases.flatMap((mode6Base) => {
     return [
-      mode6Base, toDmxIntensity(outputMode6Intensity),
-      mode6Base + 1, 0,
-      mode6Base + 2, MODE6_PULSING_SELECT,
-      mode6Base + 3, MODE6_STATIC_PARAMS[0],
-      mode6Base + 4, step.hue,
-      mode6Base + 5, MODE6_STATIC_PARAMS[2],
-      mode6Base + 6, MODE6_STATIC_PARAMS[3],
+      mode6Base, toDMXIntensity(outputMode6Intensity),
+      mode6Base + 1, runValue,
+      mode6Base + 2, mode6Select,
+      mode6Base + 3, mode6Params[0],
+      mode6Base + 4, mode6Params[1],
+      mode6Base + 5, mode6Params[2],
+      mode6Base + 6, mode6Params[3],
     ];
   });
 }
 
-function valuesFor(step: HsiStep) {
+function valuesFor(step: HsiStep, mode6RunValue = 0) {
   return [
     ...hsiValuesFor(step),
-    ...mode6ValuesFor(step),
+    ...mode6ValuesFor(step, mode6RunValue),
   ];
 }
 
@@ -466,9 +661,9 @@ function fixtureInitValues(step: HsiStep) {
   ];
 }
 
-function sendDmxStep(step: HsiStep) {
+function sendDMXStep(step: HsiStep, mode6RunValue = 0) {
   return new Promise((resolve) => {
-    dmxClient.send('/dmx/setmany', ...valuesFor(step), resolve);
+    dmxClient.send('/dmx/setmany', ...valuesFor(step, mode6RunValue), resolve);
   });
 }
 
@@ -476,6 +671,26 @@ function sendFixtureInit(step: HsiStep) {
   return new Promise((resolve) => {
     dmxClient.send('/dmx/setmany', ...fixtureInitValues(step), resolve);
   });
+}
+
+function sendMode6RunValue(runValue: number) {
+  return new Promise((resolve) => {
+    dmxClient.send('/dmx/setmany', ...mode6RunValues(runValue), resolve);
+  });
+}
+
+function scheduleMode6RunReset() {
+  if (mode6ForceBlack || mode6SimpleFirstHalf) {
+    return;
+  }
+
+  const currentRetriggerId = ++mode6RetriggerId;
+  setTimeout(() => {
+    if (currentRetriggerId !== mode6RetriggerId) {
+      return;
+    }
+    void sendMode6RunValue(0);
+  }, mode6RetriggerMs);
 }
 
 function delay(ms: number) {
@@ -507,10 +722,10 @@ function interpolateStep(from: HsiStep, to: HsiStep, progress: number): HsiStep 
   };
 }
 
-async function transitionToStep(step: HsiStep) {
+async function transitionToStep(step: HsiStep, mode6RunValue = 0) {
   const currentTransitionId = ++transitionId;
   if (!lastSentStep || transitionFrames <= 1 || transitionIntervalMs <= 0) {
-    await sendDmxStep(step);
+    await sendDMXStep(step, mode6RunValue);
     lastSentStep = step;
     return;
   }
@@ -522,7 +737,7 @@ async function transitionToStep(step: HsiStep) {
 
     const progress = frame / transitionFrames;
     const interpolated = interpolateStep(lastSentStep, step, progress);
-    await sendDmxStep(interpolated);
+    await sendDMXStep(interpolated, frame === transitionFrames ? mode6RunValue : 0);
     if (frame < transitionFrames) {
       await new Promise((resolve) => setTimeout(resolve, transitionIntervalMs));
     }
@@ -547,7 +762,9 @@ console.log(`Transport gate ${ignorePlayState ? 'disabled; advancing even while 
 console.log(`Color slew ${transitionFrames} frames every ${transitionIntervalMs}ms`);
 console.log(`Startup cue: white for ${STARTUP_CUE_MS}ms before clock listening`);
 console.log(`Black steps ${blackStepNumbers.size > 0 ? Array.from(blackStepNumbers).sort((a, b) => a - b).join(',') : 'none'}`);
-console.log(`Mode 6 bases ${mode6Bases.length > 0 ? mode6Bases.join(',') : 'none'} intensity=${Math.round(mode6Intensity * 100)}%`);
+console.log(`Mode 6 bases ${mode6Bases.length > 0 ? mode6Bases.join(',') : 'none'}${mode6ForceBlack ? ' forced black' : mode6SimpleFirstHalf ? ` simple first-half effect=${mode6SimpleEffect} intensity=${Math.round(mode6SimpleIntensity * 100)}%` : ` shared intensity=${Math.round(mode6Intensity * 100)}% floor=${Math.round(mode6FloorIntensity * 100)}% memoryRate=${mode6MemoryRate} accent=${mode6AccentAmount} pulse=${mode6PulseMin}-${mode6PulseMax}`}`);
+console.log(`Mode 6 retrigger ${mode6ForceBlack ? 'disabled by force-black' : mode6SimpleFirstHalf ? 'clock-step only; no timer reset' : mode6RetriggerStepNumbers.size > 0 ? `steps=${Array.from(mode6RetriggerStepNumbers).sort((a, b) => a - b).join(',')} hold=${mode6RetriggerMs}ms` : 'disabled'}`);
+console.log(`Mode 6 step effects ${mode6StepEffects.size > 0 ? Array.from(mode6StepEffects.entries()).map(([step, effect]) => `${step}:${effect}`).join(',') : 'none'}`);
 for (const step of steps) {
   console.log(`Step ${step.index + 1}: intensity=${Math.round(step.intensity * 100)}% hue=${step.hue} saturation=${step.saturation}`);
 }
@@ -635,6 +852,7 @@ async function startListening() {
       applyIntensityMemory(Number.isFinite(beat) ? beat : 0);
       applyLfoHueMemory();
       applyParameterLocks();
+      applyMode6Memory();
     }
     lastSequencePosition = sequencePosition;
     percussionAccent *= percussionAccentDecay;
@@ -646,7 +864,11 @@ async function startListening() {
     if (!step) {
       return;
     }
-    await transitionToStep(step);
+    const shouldRetrigger = shouldRetriggerMode6(step);
+    await transitionToStep(step, shouldRetrigger ? 255 : 0);
+    if (shouldRetrigger) {
+      scheduleMode6RunReset();
+    }
     console.log(`DMX step=${step.index + 1}/${steps.length} beat=${Number(beatArg).toFixed(3)} bar=${barArg} bpm=${Number(bpmArg).toFixed(2)}`);
   });
 }

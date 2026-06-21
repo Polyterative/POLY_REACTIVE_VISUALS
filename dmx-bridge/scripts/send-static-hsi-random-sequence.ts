@@ -28,7 +28,7 @@ function clampByte(value) {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
 
-function toDmxIntensity(value) {
+function toDMXIntensity(value) {
   return clampByte(value * 255);
 }
 
@@ -48,7 +48,7 @@ const steps = Array.from({ length: stepCount }, (_, index) => ({
 
 function valuesFor(step) {
   return [
-    base, toDmxIntensity(step.intensity),
+    base, toDMXIntensity(step.intensity),
     base + 1, step.hue,
     base + 2, step.saturation,
     base + 3, 0,
@@ -70,7 +70,7 @@ async function run() {
     }
   }
 
-  await sendSetMany([base, toDmxIntensity(stepIntensity), base + 1, 0, base + 2, 0, base + 3, 0, base + 4, 0, base + 5, 0]);
+  await sendSetMany([base, toDMXIntensity(stepIntensity), base + 1, 0, base + 2, 0, base + 3, 0, base + 4, 0, base + 5, 0]);
   console.log(`Completed random HSI sequence; held third fixture at white ${Math.round(stepIntensity * 100)}%`);
   client.close();
 }

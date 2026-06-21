@@ -15,26 +15,26 @@ function clampByte(value) {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
 
-function toDmxIntensity(value) {
+function toDMXIntensity(value) {
   return clampByte(value * 255);
 }
 
 type StaticFrame = [string, number[]];
 
 const hsiFrames: StaticFrame[] = [
-  ['red', [toDmxIntensity(intensity), 0, 255, 0, 0, 0]],
-  ['green', [toDmxIntensity(intensity), 85, 255, 0, 0, 0]],
-  ['blue', [toDmxIntensity(intensity), 170, 255, 0, 0, 0]],
-  ['magenta', [toDmxIntensity(intensity), 213, 255, 0, 0, 0]],
-  ['white-low-sat', [toDmxIntensity(intensity), 0, 0, 0, 0, 0]],
+  ['red', [toDMXIntensity(intensity), 0, 255, 0, 0, 0]],
+  ['green', [toDMXIntensity(intensity), 85, 255, 0, 0, 0]],
+  ['blue', [toDMXIntensity(intensity), 170, 255, 0, 0, 0]],
+  ['magenta', [toDMXIntensity(intensity), 213, 255, 0, 0, 0]],
+  ['white-low-sat', [toDMXIntensity(intensity), 0, 0, 0, 0, 0]],
 ];
 
 const rgbFrames: StaticFrame[] = [
-  ['red', [toDmxIntensity(intensity), 255, 0, 0, 0, 0, 0]],
-  ['green', [toDmxIntensity(intensity), 0, 255, 0, 0, 0, 0]],
-  ['blue', [toDmxIntensity(intensity), 0, 0, 255, 0, 0, 0]],
-  ['magenta', [toDmxIntensity(intensity), 255, 0, 255, 0, 0, 0]],
-  ['white', [toDmxIntensity(intensity), 255, 255, 255, 0, 0, 0]],
+  ['red', [toDMXIntensity(intensity), 255, 0, 0, 0, 0, 0]],
+  ['green', [toDMXIntensity(intensity), 0, 255, 0, 0, 0, 0]],
+  ['blue', [toDMXIntensity(intensity), 0, 0, 255, 0, 0, 0]],
+  ['magenta', [toDMXIntensity(intensity), 255, 0, 255, 0, 0, 0]],
+  ['white', [toDMXIntensity(intensity), 255, 255, 255, 0, 0, 0]],
 ];
 
 function frameToSetMany(frame: number[]) {

@@ -17,13 +17,13 @@ function clampByte(value) {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
 
-function toDmxIntensity(value) {
+function toDMXIntensity(value) {
   return clampByte(value * 255);
 }
 
 function pushPulsing(values, fixture, intensity, runValue) {
   values.push(
-    fixture.base, toDmxIntensity(intensity),
+    fixture.base, toDMXIntensity(intensity),
     fixture.base + 1, runValue,
     fixture.base + 2, 55,
     fixture.base + 3, 10,
@@ -54,8 +54,8 @@ async function initializeFx() {
 
 async function sendIntensityStep(leftHigh) {
   await sendSetMany([
-    fixtures[0].base, toDmxIntensity(leftHigh ? highIntensity : lowIntensity),
-    fixtures[1].base, toDmxIntensity(leftHigh ? lowIntensity : highIntensity),
+    fixtures[0].base, toDMXIntensity(leftHigh ? highIntensity : lowIntensity),
+    fixtures[1].base, toDMXIntensity(leftHigh ? lowIntensity : highIntensity),
   ]);
 }
 
@@ -63,7 +63,7 @@ async function setReadyState() {
   const values: number[] = [];
   for (const fixture of fixtures) {
     values.push(
-      fixture.base, toDmxIntensity(0.01),
+      fixture.base, toDMXIntensity(0.01),
       fixture.base + 1, 255,
       fixture.base + 2, 55,
       fixture.base + 3, 0,

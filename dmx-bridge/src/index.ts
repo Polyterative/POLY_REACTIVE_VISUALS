@@ -2,8 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const DMX = require('dmx');
 const osc = require('node-osc');
-const OpenDmxRaw = require('./open-dmx-raw');
-const OpenDmxFtdiDriver = require('./open-dmx-ftdi-driver');
+const OpenDMXRaw = require('./open-dmx-raw');
+const OpenDMXFtdiDriver = require('./open-dmx-ftdi-driver');
 
 const PACKAGE_ROOT = path.resolve(__dirname, '..', '..');
 const DEFAULT_CONFIG_PATH = path.join(PACKAGE_ROOT, 'config.example.json');
@@ -28,7 +28,7 @@ const MODE_6_EFFECTS: Array<[number, string]> = [
   [80, 'Fireworks'],
 ];
 
-type DmxChannels = Record<number, number>;
+type DMXChannels = Record<number, number>;
 type OscValue = string | number | boolean | null;
 
 interface CliArgs {
@@ -90,14 +90,14 @@ interface DashboardState {
   fixtureLines?: string[];
   lastAddress?: string;
   lastArgs?: string;
-  lastDmx?: string;
+  lastDMX?: string;
 }
 
-interface DmxOutput {
+interface DMXOutput {
   universe?: unknown;
   universeName: string;
   driver: string;
-  update(channels: DmxChannels): void;
+  update(channels: DMXChannels): void;
   close?: () => void;
 }
 
@@ -252,7 +252,7 @@ class TerminalDashboard {
       'Commands: [i] ready pulsing white 1%  [b] blackout  [r] restart DMX  [q] quit  [h] help',
       '',
       `Last OSC: ${this.state.lastAddress || '-'} ${this.state.lastArgs || ''}`,
-      `Last DMX: ${this.state.lastDmx || '-'}`,
+      `Last DMX: ${this.state.lastDMX || '-'}`,
       '',
       'Log:',
       ...this.lines,
@@ -299,20 +299,20 @@ function getFixtureChannel(config: BridgeConfig, mapping: BridgeConfig['mappings
   return fixture.baseChannel + offset - 1;
 }
 
-function createDmxUniverse(config: BridgeConfig, overrides: CliArgs, logger: Logger = console): DmxOutput {
+function createDMXUniverse(config: BridgeConfig, overrides: CliArgs, logger: Logger = console): DMXOutput {
   const dmx = new DMX();
   const universeName = config.dmx.universe || 'main';
   const driver = overrides.driver || config.dmx.driver || 'null';
   const device = overrides.device || config.dmx.device;
 
   if (driver === 'open-dmx-raw') {
-    const raw = new OpenDmxRaw(device, { fps: overrides.fps || config.dmx.fps });
+    const raw = new OpenDMXRaw(device, { fps: overrides.fps || config.dmx.fps });
     raw.start();
     return {
       universe: raw,
       universeName,
       driver,
-      update(channels: DmxChannels) {
+      update(channels: DMXChannels) {
         raw.update(channels);
       },
       close() {
@@ -322,7 +322,7 @@ function createDmxUniverse(config: BridgeConfig, overrides: CliArgs, logger: Log
   }
 
   if (driver === 'open-dmx-ftdi') {
-    const ftdi = new OpenDmxFtdiDriver({
+    const ftdi = new OpenDMXFtdiDriver({
       serial: overrides.serial || config.dmx.serial,
       fps: overrides.fps || config.dmx.fps,
       channels: overrides.channels || config.dmx.channels,
@@ -333,7 +333,7 @@ function createDmxUniverse(config: BridgeConfig, overrides: CliArgs, logger: Log
       universe: ftdi,
       universeName,
       driver,
-      update(channels: DmxChannels) {
+      update(channels: DMXChannels) {
         ftdi.update(channels);
       },
       close() {
@@ -356,7 +356,7 @@ function createDmxUniverse(config: BridgeConfig, overrides: CliArgs, logger: Log
     universe,
     universeName,
     driver,
-    update(channels: DmxChannels) {
+    update(channels: DMXChannels) {
       dmx.update(universeName, channels);
     },
   };
@@ -369,35 +369,37 @@ function getMode6FixtureBases(config: BridgeConfig) {
 }
 
 function buildMode6PresetChannels(config: BridgeConfig, preset: typeof READY_PRESET, runValue = preset.run) {
-  const channels: DmxChannels = {};
+  const channels: DMXChannels = {};
   for (const base of getMode6FixtureBases(config)) {
-    channels[base] = preset.intensity;
-    channels[base + 1] = runValue;
-    channels[base + 2] = preset.select;
-    channels[base + 3] = preset.params[0];
-    channels[base + 4] = preset.params[1];
-    channels[base + 5] = preset.params[2];
-    channels[base + 6] = preset.params[3];
+    channels[base] = 0;
+    channels[base + 1] = 0;
+    channels[base + 2] = 0;
+    channels[base + 3] = 0;
+    channels[base + 4] = 0;
+    channels[base + 5] = 0;
+    channels[base + 6] = 0;
   }
 
   return channels;
 }
 
 function buildStartupCueChannels(config: BridgeConfig) {
-  const channels: DmxChannels = {};
+  const channels: DMXChannels = {};
 
   for (const fixture of Object.values(config.fixtures)) {
     const base = fixture.baseChannel;
+    if (fixture.channels.fxRun && fixture.channels.fxSelect) {
+      channels[base] = 0;
+      channels[base + 1] = 0;
+      channels[base + 2] = 0;
+      channels[base + 3] = 0;
+      channels[base + 4] = 0;
+      channels[base + 5] = 0;
+      channels[base + 6] = 0;
+      continue;
+    }
     if (fixture.channels.intensity) {
       channels[base + fixture.channels.intensity - 1] = STARTUP_CUE_INTENSITY;
-    }
-    if (fixture.channels.fxRun && fixture.channels.fxSelect) {
-      channels[base + fixture.channels.fxRun - 1] = 0;
-      channels[base + fixture.channels.fxSelect - 1] = READY_PRESET.select;
-      channels[base + fixture.channels.fxParam1 - 1] = READY_PRESET.params[0];
-      channels[base + fixture.channels.fxParam2 - 1] = READY_PRESET.params[1];
-      channels[base + fixture.channels.fxParam3 - 1] = READY_PRESET.params[2];
-      channels[base + fixture.channels.fxParam4 - 1] = READY_PRESET.params[3];
     }
     if (fixture.channels.hue && fixture.channels.saturation) {
       channels[base + fixture.channels.hue - 1] = 0;
@@ -513,7 +515,7 @@ function handleRangeMessage(args: OscValue[]) {
   }
 
   const value = clampByte(Number(args[2]));
-  const channels: DmxChannels = {};
+  const channels: DMXChannels = {};
   for (let channel = startChannel; channel <= endChannel; channel += 1) {
     channels[channel] = value;
   }
@@ -526,7 +528,7 @@ function handleSetManyMessage(args: OscValue[]) {
     throw new Error('Set-many DMX messages require channel/value pairs');
   }
 
-  const channels: DmxChannels = {};
+  const channels: DMXChannels = {};
   for (let index = 0; index < args.length; index += 2) {
     const channel = Number(args[index]);
     if (!Number.isInteger(channel) || channel < 1 || channel > 512) {
@@ -595,7 +597,7 @@ function handleMappedMessage(config: BridgeConfig, address: string, args: OscVal
   };
 }
 
-function summarizeChannels(channels: DmxChannels) {
+function summarizeChannels(channels: DMXChannels) {
   const entries = Object.entries(channels);
   if (entries.length <= 12) {
     return JSON.stringify(channels);
@@ -621,56 +623,56 @@ function start() {
   const oscHost = String(args['osc-host'] || config.osc.host || '127.0.0.1');
   const oscPort = Number(args['osc-port'] || config.osc.port || 9000);
   const dashboard = new TerminalDashboard(args.ui !== false && process.stdout.isTTY && process.stdin.isTTY);
-  let dmxOutput = createDmxUniverse(config, args, dashboard);
+  let dmxOutput = createDMXUniverse(config, args, dashboard);
   const dmxState = new Array(Number(args.channels || config.dmx.channels || 512)).fill(0);
   let server: import('node-osc').Server | undefined;
   const forwardClients = new Map<string, any>();
   let shuttingDown = false;
 
-  function applyDmxUpdate(channels: DmxChannels, label?: string) {
+  function applyDMXUpdate(channels: DMXChannels, label?: string) {
     dmxOutput.update(channels);
     for (const [channel, value] of Object.entries(channels)) {
       dmxState[Number(channel) - 1] = value;
     }
     dashboard.update({
       status: label || 'running',
-      lastDmx: summarizeChannels(channels),
+      lastDMX: summarizeChannels(channels),
       fixtureLines: summarizeFixtures(config, dmxState),
     });
   }
 
   function setReadyState() {
     const startChannels = buildMode6PresetChannels(config, READY_PRESET, 255);
-    applyDmxUpdate(startChannels, 'setting ready state');
+    applyDMXUpdate(startChannels, 'setting ready state');
     setTimeout(() => {
       if (!shuttingDown) {
-        applyDmxUpdate(buildMode6PresetChannels(config, READY_PRESET, 0), 'ready: pulsing white 1%');
+        applyDMXUpdate(buildMode6PresetChannels(config, READY_PRESET, 0), 'ready: Mode 6 black');
       }
     }, 150);
   }
 
   function blackout() {
-    const channels: DmxChannels = {};
+    const channels: DMXChannels = {};
     for (let channel = 1; channel <= dmxState.length; channel += 1) {
       channels[channel] = 0;
     }
-    applyDmxUpdate(channels, 'blackout');
+    applyDMXUpdate(channels, 'blackout');
   }
 
-  function restartDmx() {
+  function restartDMX() {
     dashboard.log('Restarting DMX output');
     if (typeof dmxOutput.close === 'function') {
       dmxOutput.close();
     }
-    dmxOutput = createDmxUniverse(config, args, dashboard);
-    const channels: DmxChannels = {};
+    dmxOutput = createDMXUniverse(config, args, dashboard);
+    const channels: DMXChannels = {};
     dmxState.forEach((value, index) => {
       if (value) {
         channels[index + 1] = value;
       }
     });
     if (Object.keys(channels).length) {
-      applyDmxUpdate(channels, 'DMX restarted; state restored');
+      applyDMXUpdate(channels, 'DMX restarted; state restored');
     } else {
       dashboard.update({
         status: 'DMX restarted',
@@ -694,7 +696,7 @@ function start() {
     if (command === 'quit') {
       shutdown();
     } else if (command === 'restart') {
-      restartDmx();
+      restartDMX();
     } else if (command === 'ready') {
       setReadyState();
     } else if (command === 'blackout') {
@@ -751,7 +753,7 @@ function start() {
           return;
         }
 
-        applyDmxUpdate(channels, 'running');
+        applyDMXUpdate(channels, 'running');
         dashboard.update({
           lastAddress: address,
           lastArgs: JSON.stringify(messageArgs),
@@ -766,7 +768,7 @@ function start() {
   }
 
   async function runStartupCue() {
-    applyDmxUpdate(buildStartupCueChannels(config), 'startup cue: white');
+    applyDMXUpdate(buildStartupCueChannels(config), 'startup cue: white');
     dashboard.log(`Startup cue: white for ${STARTUP_CUE_MS}ms before OSC listening`);
     await delay(STARTUP_CUE_MS);
     if (!shuttingDown) {

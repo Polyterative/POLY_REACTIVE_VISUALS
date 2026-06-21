@@ -2,9 +2,9 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-type DmxChannels = Record<number, number>;
+type DMXChannels = Record<number, number>;
 
-interface OpenDmxFtdiDriverOptions {
+interface OpenDMXFtdiDriverOptions {
   serial: string;
   binary?: string;
   fps?: number | string;
@@ -13,14 +13,14 @@ interface OpenDmxFtdiDriverOptions {
   logError?: (message: string) => void;
 }
 
-class OpenDmxFtdiDriver {
+class OpenDMXFtdiDriver {
   private child: import('child_process').ChildProcessByStdio<import('stream').Writable, import('stream').Readable, import('stream').Readable>;
   private log: (message: string) => void;
   private logError: (message: string) => void;
   private closing = false;
   private helperExited = false;
 
-  constructor(options: OpenDmxFtdiDriverOptions) {
+  constructor(options: OpenDMXFtdiDriverOptions) {
     if (!options.serial) {
       throw new Error('Open DMX FTDI driver requires a serial number');
     }
@@ -74,7 +74,7 @@ class OpenDmxFtdiDriver {
     });
   }
 
-  update(channels: DmxChannels) {
+  update(channels: DMXChannels) {
     if (this.helperExited) {
       this.logError('open-dmx-ftdi helper is not running; dropping DMX update');
       return;
@@ -106,6 +106,6 @@ function resolveNativeBinary(): string {
   return binary;
 }
 
-module.exports = OpenDmxFtdiDriver;
+module.exports = OpenDMXFtdiDriver;
 
 export {};

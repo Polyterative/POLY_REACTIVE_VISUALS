@@ -39,20 +39,20 @@ pnpm typecheck
 
 The CLI scripts are authored in TypeScript and run from `dist/`; package scripts build automatically before starting.
 
-## Supervised MX runtime
+## Supervised DMX runtime
 
-For day-to-day live MX/DMX work, use the supervisor. It keeps the modular clock, bridge, and sequencer processes separate, but starts them from one command, labels their output, reports PIDs/restart counts, restarts unexpected exits, and owns shutdown on `q`, `SIGINT`, or `SIGTERM`.
+For day-to-day live DMX work, use the supervisor. It keeps the modular clock, bridge, and sequencer processes separate, but starts them from one command, labels their output, reports PIDs/restart counts, restarts unexpected exits, and owns shutdown on `q`, `SIGINT`, or `SIGTERM`.
 
 ```sh
-pnpm dev:mx:supervised
+pnpm dev:dmx:supervised
 ```
 
-Runtime settings that used to live only in package script positional arguments are now in `config.mx.json`, including:
+Runtime settings that used to live only in package script positional arguments are now in `config.dmx.json`, including:
 
 - Ableton Link clock OSC output: `127.0.0.1:9101`
 - OSC-to-DMX bridge: `127.0.0.1:9000`, `open-dmx-ftdi`, serial `B0011U7V`, 30 FPS
 - HSI fixture 3 at DMX address `015`, fixed-blue diagnostic sequence with all steps available for kick-envelope learning
-- Mode 6 fixtures at bases `1,8`, active on steps `1,2`
+- Mode 6 fixtures at bases `1,8`, currently forced black while fixture 3 is isolated
 - Safety caps for bridge FPS and HSI/Mode 6 intensity
 
 Supervisor terminal commands:
@@ -66,25 +66,25 @@ Supervisor terminal commands:
 For simulator-friendly validation without Ableton Link or DMX hardware output:
 
 ```sh
-pnpm dev:mx:supervised:dry
+pnpm dev:dmx:supervised:dry
 ```
 
 Validate the live and dry supervisor configs without starting child processes:
 
 ```sh
-pnpm mx:supervisor:check
+pnpm dmx:supervisor:check
 ```
 
-The previous `pnpm dev:mx` and `pnpm dev:mx:dry` commands remain available as backwards-compatible concurrently-based workflows.
+Raw concurrently-based workflows remain available as `pnpm dev:dmx:raw` and `pnpm dev:dmx:raw:dry`.
 
 ## Development watch workflow
 
 For lower-level debugging, the individual watch scripts still run the TypeScript sources directly and restart when files change.
 
-Run the legacy full live stack with Ableton Link clock output and the FTDI DMX bridge:
+Run the supervised full live stack with Ableton Link clock output and the FTDI DMX bridge:
 
 ```sh
-pnpm dev:mx
+pnpm dev:dmx
 ```
 
 This starts:
@@ -96,14 +96,14 @@ This starts:
 Ableton Link transport is authoritative in this live stack: when Ableton is stopped, the sequencer holds the current DMX state and does not advance light steps.
 The live stack currently runs 8 light steps per 4/4 Ableton bar, so each step lands on an eighth-note division. Steps 2, 4, 6, and 8 are black/silent steps.
 
-All three processes run through `tsx watch`, so TypeScript source edits restart the affected process automatically without a manual rebuild/restart.
+The supervisor watches source and config files, then restarts the full clock/bridge/sequencer stack after a debounced change.
 
 On every bridge startup or watch restart, the DMX bridge first shows a one-second white startup cue before it opens the OSC listener. This makes restarts visible on the fixtures and prevents clock/sequencer events from immediately hiding the restart.
 
 For safe development without Ableton Link or DMX hardware output:
 
 ```sh
-pnpm dev:mx:dry
+pnpm dev:dmx:dry
 ```
 
 Individual watch commands are also available:

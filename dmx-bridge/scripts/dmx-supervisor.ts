@@ -5,7 +5,7 @@ import readline from 'readline';
 import type { Readable } from 'stream';
 
 type ChildName = 'clock' | 'bridge' | 'sequencer';
-type ChildStatus = 'stopped' | 'starting' | 'running' | 'restarting' | 'exited';
+type ChildStatus = 'stopped' | 'starting' | 'running' | 'stopping' | 'restarting' | 'exited';
 type ClockMode = 'link' | 'internal';
 type ManagedProcess = ChildProcessByStdio<null, Readable, Readable>;
 
@@ -19,15 +19,20 @@ interface SupervisorConfig {
   shutdown?: {
     graceMs?: number;
   };
+  watch?: {
+    enabled?: boolean;
+    debounceMs?: number;
+    paths?: string[];
+  };
   safety?: {
     maxFps?: number;
     maxHsiIntensity?: number;
     maxMode6Intensity?: number;
   };
-  variants: Record<string, MxVariantConfig>;
+  variants: Record<string, DMXVariantConfig>;
 }
 
-interface MxVariantConfig {
+interface DMXVariantConfig {
   description?: string;
   clock: ClockConfig;
   bridge: BridgeRuntimeConfig;
@@ -69,6 +74,18 @@ interface SequencerConfig {
   mode6Bases?: number[];
   mode6ActiveSteps?: number[];
   mode6Intensity?: number;
+  mode6MemoryRate?: number;
+  mode6FloorIntensity?: number;
+  mode6AccentAmount?: number;
+  mode6PulseMin?: number;
+  mode6PulseMax?: number;
+  mode6RetriggerSteps?: number[];
+  mode6RetriggerMs?: number;
+  mode6StepEffects?: string;
+  mode6SimpleFirstHalf?: boolean;
+  mode6ForceBlack?: boolean;
+  mode6SimpleEffect?: number;
+  mode6SimpleIntensity?: number;
   kickAddress?: string;
   kickMemoryRate?: number;
   kickSilenceMs?: number;
@@ -108,10 +125,11 @@ interface ManagedChild {
   exitSignal?: NodeJS.Signals | null;
   restartTimer?: NodeJS.Timeout;
   killTimer?: NodeJS.Timeout;
+  stopResolvers?: Array<() => void>;
   lastLines: string[];
 }
 
-const DEFAULT_CONFIG = 'config.mx.json';
+const DEFAULT_CONFIG = 'config.dmx.json';
 const DEFAULT_VARIANT = 'live';
 const CHILD_NAMES: ChildName[] = ['clock', 'bridge', 'sequencer'];
 
@@ -160,7 +178,7 @@ function readValue(argv: string[], index: number, flag: string): string {
 }
 
 function printUsageAndExit(code: number): never {
-  console.log('Usage: tsx scripts/mx-supervisor.ts [--variant live|dry] [--config config.mx.json] [--check]');
+  console.log('Usage: tsx scripts/dmx-supervisor.ts [--variant live|dry] [--config config.dmx.json] [--check]');
   process.exit(code);
 }
 
@@ -196,7 +214,7 @@ function loadConfig(root: string, configPath: string): SupervisorConfig {
   const resolvedPath = path.resolve(root, configPath);
   const parsed = JSON.parse(fs.readFileSync(resolvedPath, 'utf8')) as SupervisorConfig;
   if (!parsed || typeof parsed !== 'object' || !parsed.variants) {
-    throw new Error(`Invalid MX config: ${resolvedPath}`);
+    throw new Error(`Invalid DMX config: ${resolvedPath}`);
   }
   return parsed;
 }
@@ -241,7 +259,31 @@ function validatePositiveIntegerList(values: number[] | undefined, label: string
   }
 }
 
-function validateVariant(config: SupervisorConfig, variantName: string, variant: MxVariantConfig) {
+function validateByteValue(value: number | undefined, label: string) {
+  if (value === undefined) {
+    return;
+  }
+  if (!Number.isFinite(value) || value < 0 || value > 255) {
+    throw new Error(`${label} must be between 0 and 255`);
+  }
+}
+
+function validateStepEffectMap(value: string | undefined, maxStep: number, label: string) {
+  if (!value) {
+    return;
+  }
+
+  for (const segment of value.split(',')) {
+    const [stepSegment, effectSegment] = segment.split(':');
+    const step = Number(stepSegment?.trim());
+    const effect = Number(effectSegment?.trim());
+    if (!Number.isInteger(step) || step < 1 || step > maxStep || !Number.isFinite(effect) || effect < 0 || effect > 255) {
+      throw new Error(`${label} must be a comma-separated list like 1:10,5:80 with valid steps and 0-255 effects`);
+    }
+  }
+}
+
+function validateVariant(config: SupervisorConfig, variantName: string, variant: DMXVariantConfig) {
   assertPositiveInteger(variant.clock.port, 'clock.port');
   assertPositiveInteger(variant.clock.steps, 'clock.steps');
   assertFiniteNumber(variant.clock.bpm, 'clock.bpm');
@@ -274,8 +316,18 @@ function validateVariant(config: SupervisorConfig, variantName: string, variant:
   const maxMode6Intensity = config.safety?.maxMode6Intensity ?? 0.1;
   assertUnitRange(mode6Intensity, 'sequencer.mode6Intensity');
   assertUnitRange(maxMode6Intensity, 'safety.maxMode6Intensity');
+  assertUnitRange(variant.sequencer.mode6MemoryRate ?? variant.sequencer.kickMemoryRate ?? 0, 'sequencer.mode6MemoryRate');
+  assertUnitRange(variant.sequencer.mode6FloorIntensity ?? 0, 'sequencer.mode6FloorIntensity');
+  assertUnitRange(variant.sequencer.mode6AccentAmount ?? 0, 'sequencer.mode6AccentAmount');
+  assertUnitRange(variant.sequencer.mode6SimpleIntensity ?? mode6Intensity, 'sequencer.mode6SimpleIntensity');
   if (mode6Intensity > maxMode6Intensity) {
     throw new Error(`sequencer.mode6Intensity=${mode6Intensity} exceeds safety.maxMode6Intensity=${maxMode6Intensity}`);
+  }
+  if ((variant.sequencer.mode6SimpleIntensity ?? 0) > maxMode6Intensity) {
+    throw new Error(`sequencer.mode6SimpleIntensity=${variant.sequencer.mode6SimpleIntensity} exceeds safety.maxMode6Intensity=${maxMode6Intensity}`);
+  }
+  if ((variant.sequencer.mode6FloorIntensity ?? 0) > mode6Intensity) {
+    throw new Error(`sequencer.mode6FloorIntensity=${variant.sequencer.mode6FloorIntensity} exceeds sequencer.mode6Intensity=${mode6Intensity}`);
   }
   assertUnitRange(variant.sequencer.kickMemoryRate ?? 0, 'sequencer.kickMemoryRate');
   if ((variant.sequencer.kickSilenceMs ?? 0) < 0) {
@@ -306,7 +358,18 @@ function validateVariant(config: SupervisorConfig, variantName: string, variant:
   }
   validateStepList(variant.sequencer.blackSteps, variant.sequencer.steps, 'sequencer.blackSteps');
   validateStepList(variant.sequencer.mode6ActiveSteps, variant.sequencer.steps, 'sequencer.mode6ActiveSteps');
+  validateStepList(variant.sequencer.mode6RetriggerSteps, variant.sequencer.steps, 'sequencer.mode6RetriggerSteps');
   validatePositiveIntegerList(variant.sequencer.mode6Bases, 'sequencer.mode6Bases');
+  validateByteValue(variant.sequencer.mode6PulseMin, 'sequencer.mode6PulseMin');
+  validateByteValue(variant.sequencer.mode6PulseMax, 'sequencer.mode6PulseMax');
+  validateByteValue(variant.sequencer.mode6SimpleEffect, 'sequencer.mode6SimpleEffect');
+  if ((variant.sequencer.mode6PulseMin ?? 0) > (variant.sequencer.mode6PulseMax ?? 255)) {
+    throw new Error(`sequencer.mode6PulseMin=${variant.sequencer.mode6PulseMin} exceeds sequencer.mode6PulseMax=${variant.sequencer.mode6PulseMax}`);
+  }
+  if ((variant.sequencer.mode6RetriggerMs ?? 0) < 0) {
+    throw new Error('sequencer.mode6RetriggerMs must be greater than or equal to 0');
+  }
+  validateStepEffectMap(variant.sequencer.mode6StepEffects, variant.sequencer.steps, 'sequencer.mode6StepEffects');
 
   if (variantName === 'live' && variant.bridge.driver === 'open-dmx-ftdi' && !variant.bridge.serial) {
     throw new Error('live open-dmx-ftdi bridge requires bridge.serial');
@@ -327,7 +390,6 @@ function buildClockArgs(clock: ClockConfig): string[] {
   const args = [
     'exec',
     'tsx',
-    'watch',
     'scripts/link-clock-to-osc.ts',
     clock.host,
     String(clock.port),
@@ -344,7 +406,6 @@ function buildBridgeArgs(bridge: BridgeRuntimeConfig): string[] {
   const args = [
     'exec',
     'tsx',
-    'watch',
     'src/index.ts',
     '--driver',
     bridge.driver,
@@ -367,7 +428,6 @@ function buildSequencerArgs(sequencer: SequencerConfig): string[] {
   const args = [
     'exec',
     'tsx',
-    'watch',
     'scripts/clocked-hsi-sequencer.ts',
     sequencer.listenHost,
     String(sequencer.listenPort),
@@ -387,6 +447,22 @@ function buildSequencerArgs(sequencer: SequencerConfig): string[] {
   pushFlag(args, '--mode6-bases', numberList(sequencer.mode6Bases));
   pushFlag(args, '--mode6-active-steps', numberList(sequencer.mode6ActiveSteps));
   pushFlag(args, '--mode6-intensity', sequencer.mode6Intensity);
+  pushFlag(args, '--mode6-memory-rate', sequencer.mode6MemoryRate);
+  pushFlag(args, '--mode6-floor-intensity', sequencer.mode6FloorIntensity);
+  pushFlag(args, '--mode6-accent-amount', sequencer.mode6AccentAmount);
+  pushFlag(args, '--mode6-pulse-min', sequencer.mode6PulseMin);
+  pushFlag(args, '--mode6-pulse-max', sequencer.mode6PulseMax);
+  pushFlag(args, '--mode6-retrigger-steps', numberList(sequencer.mode6RetriggerSteps));
+  pushFlag(args, '--mode6-retrigger-ms', sequencer.mode6RetriggerMs);
+  pushFlag(args, '--mode6-step-effects', sequencer.mode6StepEffects);
+  if (sequencer.mode6SimpleFirstHalf) {
+    args.push('--mode6-simple-first-half');
+  }
+  if (sequencer.mode6ForceBlack) {
+    args.push('--mode6-force-black');
+  }
+  pushFlag(args, '--mode6-simple-effect', sequencer.mode6SimpleEffect);
+  pushFlag(args, '--mode6-simple-intensity', sequencer.mode6SimpleIntensity);
   pushFlag(args, '--kick-address', sequencer.kickAddress);
   pushFlag(args, '--kick-memory-rate', sequencer.kickMemoryRate);
   pushFlag(args, '--kick-silence-ms', sequencer.kickSilenceMs);
@@ -409,7 +485,7 @@ function buildSequencerArgs(sequencer: SequencerConfig): string[] {
   return args;
 }
 
-function createManagedChildren(variant: MxVariantConfig): ManagedChild[] {
+function createManagedChildren(variant: DMXVariantConfig): ManagedChild[] {
   return [
     createChild('clock', buildClockArgs(variant.clock), []),
     createChild('bridge', buildBridgeArgs(variant.bridge), []),
@@ -431,19 +507,27 @@ function createChild(name: ChildName, args: string[], quietPatterns: string[]): 
 
 class Supervisor {
   private readonly root: string;
-  private readonly config: SupervisorConfig;
+  private readonly configPath: string;
   private readonly variantName: string;
-  private readonly variant: MxVariantConfig;
-  private readonly children: ManagedChild[];
-  private readonly restartDelayMs: number;
-  private readonly maxRestarts: number;
-  private readonly shutdownGraceMs: number;
-  private readonly statusIntervalMs: number;
+  private config: SupervisorConfig;
+  private variant: DMXVariantConfig;
+  private children: ManagedChild[];
+  private restartDelayMs: number;
+  private maxRestarts: number;
+  private shutdownGraceMs: number;
+  private statusIntervalMs: number;
   private statusTimer?: NodeJS.Timeout;
+  private watchDebounceTimer?: NodeJS.Timeout;
+  private watchDebounceMs: number;
+  private readonly watchers: fs.FSWatcher[] = [];
+  private readonly pendingRestartReasons = new Set<string>();
   private stopping = false;
+  private restartingAll = false;
+  private restartQueued = false;
 
-  constructor(root: string, config: SupervisorConfig, variantName: string, variant: MxVariantConfig) {
+  constructor(root: string, configPath: string, config: SupervisorConfig, variantName: string, variant: DMXVariantConfig) {
     this.root = root;
+    this.configPath = configPath;
     this.config = config;
     this.variantName = variantName;
     this.variant = variant;
@@ -452,6 +536,7 @@ class Supervisor {
     this.maxRestarts = config.restart?.maxRestarts ?? 8;
     this.shutdownGraceMs = config.shutdown?.graceMs ?? 3500;
     this.statusIntervalMs = (config.statusIntervalSeconds ?? 15) * 1000;
+    this.watchDebounceMs = config.watch?.debounceMs ?? 500;
   }
 
   start() {
@@ -463,10 +548,41 @@ class Supervisor {
     this.statusTimer = setInterval(() => this.printStatus(), this.statusIntervalMs);
     this.setupSignals();
     this.setupInput();
+    this.setupFileWatchers();
+  }
+
+  private loadRuntimeConfig() {
+    const config = loadConfig(this.root, this.configPath);
+    const variant = config.variants[this.variantName];
+    if (!variant) {
+      throw new Error(`Unknown DMX variant "${this.variantName}". Available variants: ${Object.keys(config.variants).join(', ')}`);
+    }
+    validateVariant(config, this.variantName, variant);
+    return {
+      config,
+      variant,
+      children: createManagedChildren(variant),
+      restartDelayMs: config.restart?.delayMs ?? 1500,
+      maxRestarts: config.restart?.maxRestarts ?? 8,
+      shutdownGraceMs: config.shutdown?.graceMs ?? 3500,
+      statusIntervalMs: (config.statusIntervalSeconds ?? 15) * 1000,
+      watchDebounceMs: config.watch?.debounceMs ?? 500,
+    };
+  }
+
+  private applyRuntimeConfig(runtime: ReturnType<Supervisor['loadRuntimeConfig']>) {
+    this.config = runtime.config;
+    this.variant = runtime.variant;
+    this.children = runtime.children;
+    this.restartDelayMs = runtime.restartDelayMs;
+    this.maxRestarts = runtime.maxRestarts;
+    this.shutdownGraceMs = runtime.shutdownGraceMs;
+    this.statusIntervalMs = runtime.statusIntervalMs;
+    this.watchDebounceMs = runtime.watchDebounceMs;
   }
 
   private printHeader() {
-    console.log(`MX supervisor (${this.variantName})`);
+    console.log(`DMX supervisor (${this.variantName})`);
     if (this.variant.description) {
       console.log(this.variant.description);
     }
@@ -493,6 +609,7 @@ class Supervisor {
     child.process = childProcess;
     child.pid = childProcess.pid;
     child.status = 'running';
+    console.log(`[supervisor] ${child.name} running pid=${child.pid ?? 'unknown'}`);
 
     childProcess.stdout.on('data', (chunk: Buffer) => this.handleOutput(child, chunk, false));
     childProcess.stderr.on('data', (chunk: Buffer) => this.handleOutput(child, chunk, true));
@@ -536,9 +653,15 @@ class Supervisor {
       clearTimeout(child.killTimer);
       child.killTimer = undefined;
     }
+    if (child.stopResolvers) {
+      for (const resolve of child.stopResolvers) {
+        resolve();
+      }
+      child.stopResolvers = undefined;
+    }
 
     const detail = `code=${code ?? 'null'} signal=${signal ?? 'none'}`;
-    if (this.stopping) {
+    if (this.stopping || this.restartingAll) {
       child.status = 'exited';
       console.log(`[supervisor] ${child.name} stopped (${detail})`);
       return;
@@ -595,7 +718,7 @@ class Supervisor {
         } else if (key === 's') {
           this.printStatus();
         } else if (key === 'h') {
-          console.log('Commands: s=status, h=help, q=quit. SIGINT/SIGTERM cleanly stop all supervised children.');
+          console.log('Commands: s=status, h=help, q=quit. File changes trigger a debounced full-stack restart; SIGINT/SIGTERM cleanly stop all supervised children.');
         }
       });
       return;
@@ -612,6 +735,170 @@ class Supervisor {
     });
   }
 
+  private setupFileWatchers() {
+    if (this.config.watch?.enabled === false) {
+      console.log('[supervisor] file watching disabled by config');
+      return;
+    }
+
+    const watchedPaths = this.collectWatchPaths();
+    for (const watchedPath of watchedPaths) {
+      try {
+        const isDirectory = fs.statSync(watchedPath).isDirectory();
+        const watcher = fs.watch(watchedPath, (eventType, filename) => {
+          const changedPath = isDirectory && filename ? path.resolve(watchedPath, filename.toString()) : watchedPath;
+          if (!this.isRelevantWatchPath(changedPath)) {
+            return;
+          }
+          const relativePath = path.relative(this.root, changedPath) || path.basename(watchedPath);
+          this.scheduleFullRestart(`${eventType} ${relativePath}`);
+        });
+        watcher.on('error', (error) => {
+          console.error(`[supervisor] file watcher error for ${path.relative(this.root, watchedPath)}: ${error.message}`);
+        });
+        this.watchers.push(watcher);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`[supervisor] failed to watch ${path.relative(this.root, watchedPath)}: ${message}`);
+      }
+    }
+
+    console.log(`[supervisor] watching ${this.watchers.length} source/config paths for full-stack restarts`);
+  }
+
+  private collectWatchPaths() {
+    const configuredPaths = this.config.watch?.paths;
+    const defaults = [
+      this.configPath,
+      this.variant.bridge.config,
+      'package.json',
+      'pnpm-lock.yaml',
+      'tsconfig.json',
+      'src',
+      'scripts',
+      'types',
+    ];
+    const candidates = configuredPaths && configuredPaths.length > 0 ? configuredPaths : defaults;
+    const watchPaths = new Set<string>();
+
+    for (const candidate of candidates) {
+      const resolved = path.resolve(this.root, candidate);
+      if (!fs.existsSync(resolved)) {
+        continue;
+      }
+
+      const stats = fs.statSync(resolved);
+      if (stats.isDirectory()) {
+        this.addDirectoryWatchPaths(resolved, watchPaths);
+      } else {
+        watchPaths.add(resolved);
+      }
+    }
+
+    return Array.from(watchPaths).sort();
+  }
+
+  private addDirectoryWatchPaths(directoryPath: string, watchPaths: Set<string>) {
+    const relativeDirectory = path.relative(this.root, directoryPath);
+    if (relativeDirectory.startsWith('dist') || relativeDirectory.includes(`node_modules${path.sep}`)) {
+      return;
+    }
+
+    watchPaths.add(directoryPath);
+    for (const entry of fs.readdirSync(directoryPath, { withFileTypes: true })) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+      if (entry.name === 'dist' || entry.name === 'node_modules' || entry.name.startsWith('.')) {
+        continue;
+      }
+      this.addDirectoryWatchPaths(path.join(directoryPath, entry.name), watchPaths);
+    }
+  }
+
+  private isRelevantWatchPath(changedPath: string) {
+    const relativePath = path.relative(this.root, changedPath);
+    if (!relativePath || relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
+      return false;
+    }
+    if (relativePath.startsWith(`dist${path.sep}`) || relativePath.includes(`node_modules${path.sep}`)) {
+      return false;
+    }
+
+    const basename = path.basename(relativePath);
+    return basename === 'package.json'
+      || basename === 'pnpm-lock.yaml'
+      || basename === 'tsconfig.json'
+      || basename === path.basename(this.configPath)
+      || basename === path.basename(this.variant.bridge.config)
+      || relativePath.endsWith('.ts')
+      || relativePath.endsWith('.json');
+  }
+
+  private scheduleFullRestart(reason: string) {
+    if (this.stopping) {
+      return;
+    }
+
+    this.pendingRestartReasons.add(reason);
+    if (this.watchDebounceTimer) {
+      clearTimeout(this.watchDebounceTimer);
+    } else {
+      console.log(`[supervisor] file change detected (${reason}); restarting full DMX stack after ${this.watchDebounceMs}ms debounce`);
+    }
+
+    this.watchDebounceTimer = setTimeout(() => {
+      this.watchDebounceTimer = undefined;
+      const reasons = Array.from(this.pendingRestartReasons).join('; ');
+      this.pendingRestartReasons.clear();
+      void this.restartAll(reasons);
+    }, this.watchDebounceMs);
+  }
+
+  private async restartAll(reason: string) {
+    if (this.stopping) {
+      return;
+    }
+
+    if (this.restartingAll) {
+      this.restartQueued = true;
+      console.log(`[supervisor] restart already in progress; queued another restart (${reason})`);
+      return;
+    }
+
+    let runtime: ReturnType<Supervisor['loadRuntimeConfig']>;
+    try {
+      runtime = this.loadRuntimeConfig();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`[supervisor] config validation failed after file change; keeping current stack running: ${message}`);
+      return;
+    }
+
+    this.restartingAll = true;
+    console.log(`[supervisor] restarting full DMX stack (${reason})`);
+    const oldChildren = this.children;
+    for (const child of oldChildren) {
+      if (child.restartTimer) {
+        clearTimeout(child.restartTimer);
+        child.restartTimer = undefined;
+      }
+    }
+    await Promise.all(oldChildren.map((child) => this.stopChild(child)));
+    this.applyRuntimeConfig(runtime);
+    this.resetFileWatchers();
+    for (const child of this.children) {
+      this.startChild(child);
+    }
+    console.log(`[supervisor] full DMX stack running: ${this.children.map((child) => `${child.name} pid=${child.pid ?? 'unknown'}`).join(', ')}`);
+    this.restartingAll = false;
+
+    if (this.restartQueued) {
+      this.restartQueued = false;
+      await this.restartAll('queued changes during restart');
+    }
+  }
+
   private shutdown(reason: string) {
     if (this.stopping) {
       return;
@@ -621,6 +908,14 @@ class Supervisor {
     if (this.statusTimer) {
       clearInterval(this.statusTimer);
     }
+    if (this.watchDebounceTimer) {
+      clearTimeout(this.watchDebounceTimer);
+      this.watchDebounceTimer = undefined;
+    }
+    for (const watcher of this.watchers) {
+      this.closeWatcher(watcher);
+    }
+    this.watchers.splice(0, this.watchers.length);
     if (process.stdin.isTTY) {
       process.stdin.setRawMode(false);
     }
@@ -642,22 +937,37 @@ class Supervisor {
   private stopChild(child: ManagedChild) {
     if (!child.process || !child.pid) {
       child.status = 'exited';
-      return;
+      return Promise.resolve();
     }
 
     console.log(`[supervisor] stopping ${child.name} pid=${child.pid}`);
-    this.signalChild(child, 'SIGTERM');
+    child.status = 'stopping';
+    const stopped = new Promise<void>((resolve) => {
+      child.stopResolvers = child.stopResolvers ?? [];
+      child.stopResolvers.push(resolve);
+    });
+    if (!this.signalChild(child, 'SIGTERM')) {
+      child.status = 'exited';
+      child.process = undefined;
+      child.pid = undefined;
+      for (const resolve of child.stopResolvers ?? []) {
+        resolve();
+      }
+      child.stopResolvers = undefined;
+      return stopped;
+    }
     child.killTimer = setTimeout(() => {
       if (child.process && child.pid) {
         console.error(`[supervisor] ${child.name} did not stop within ${this.shutdownGraceMs}ms; sending SIGKILL to pid=${child.pid}`);
         this.signalChild(child, 'SIGKILL');
       }
     }, this.shutdownGraceMs);
+    return stopped;
   }
 
   private signalChild(child: ManagedChild, signal: NodeJS.Signals) {
     if (!child.pid) {
-      return;
+      return false;
     }
     try {
       if (process.platform !== 'win32') {
@@ -665,9 +975,27 @@ class Supervisor {
       } else {
         child.process?.kill(signal);
       }
+      return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`[supervisor] failed to signal ${child.name}: ${message}`);
+      return false;
+    }
+  }
+
+  private resetFileWatchers() {
+    for (const watcher of this.watchers) {
+      this.closeWatcher(watcher);
+    }
+    this.watchers.splice(0, this.watchers.length);
+    this.setupFileWatchers();
+  }
+
+  private closeWatcher(watcher: fs.FSWatcher) {
+    try {
+      watcher.close();
+    } catch {
+      // Watchers may already be closed during shutdown or restart.
     }
   }
 }
@@ -678,17 +1006,17 @@ function main() {
   const config = loadConfig(root, args.configPath);
   const variant = config.variants[args.variantName];
   if (!variant) {
-    throw new Error(`Unknown MX variant "${args.variantName}". Available variants: ${Object.keys(config.variants).join(', ')}`);
+    throw new Error(`Unknown DMX variant "${args.variantName}". Available variants: ${Object.keys(config.variants).join(', ')}`);
   }
 
   validateVariant(config, args.variantName, variant);
 
   if (args.checkOnly) {
-    console.log(`MX config OK: ${args.configPath} variant=${args.variantName}`);
+    console.log(`DMX config OK: ${args.configPath} variant=${args.variantName}`);
     return;
   }
 
-  new Supervisor(root, config, args.variantName, variant).start();
+  new Supervisor(root, args.configPath, config, args.variantName, variant).start();
 }
 
 main();

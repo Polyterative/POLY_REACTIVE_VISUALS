@@ -1,12 +1,12 @@
 const { SerialPort } = require('serialport');
 
-type DmxChannels = Record<number, number>;
+type DMXChannels = Record<number, number>;
 
-interface OpenDmxRawOptions {
+interface OpenDMXRawOptions {
   fps?: number | string;
 }
 
-class OpenDmxRaw {
+class OpenDMXRaw {
   private device: string;
   private frame: Buffer;
   private intervalMs: number;
@@ -15,7 +15,7 @@ class OpenDmxRaw {
   private writing: boolean;
   private timer?: NodeJS.Timeout;
 
-  constructor(device: string | undefined, options: OpenDmxRawOptions = {}) {
+  constructor(device: string | undefined, options: OpenDMXRawOptions = {}) {
     if (!device) {
       throw new Error('Open DMX Raw driver requires a serial device path');
     }
@@ -59,7 +59,7 @@ class OpenDmxRaw {
     });
   }
 
-  update(channels: DmxChannels) {
+  update(channels: DMXChannels) {
     for (const [channel, value] of Object.entries(channels)) {
       const index = Number(channel);
       if (Number.isInteger(index) && index >= 1 && index <= 512) {
@@ -118,6 +118,6 @@ class OpenDmxRaw {
   }
 }
 
-module.exports = OpenDmxRaw;
+module.exports = OpenDMXRaw;
 
 export {};

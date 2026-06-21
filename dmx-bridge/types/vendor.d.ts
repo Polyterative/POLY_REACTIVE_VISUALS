@@ -1,7 +1,7 @@
 declare module 'dmx' {
-  type DmxChannels = Record<number, number>;
+  type DMXChannels = Record<number, number>;
 
-  interface DmxUniverse {
+  interface DMXUniverse {
     dev?: {
       on(event: 'error', listener: (error: NodeJS.ErrnoException) => void): void;
       on(event: 'close', listener: () => void): void;
@@ -9,8 +9,8 @@ declare module 'dmx' {
   }
 
   class DMX {
-    addUniverse(name: string, driver: string, device?: string): DmxUniverse;
-    update(name: string, channels: DmxChannels): void;
+    addUniverse(name: string, driver: string, device?: string): DMXUniverse;
+    update(name: string, channels: DMXChannels): void;
   }
 
   export = DMX;

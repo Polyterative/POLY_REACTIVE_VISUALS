@@ -12,11 +12,11 @@ interface Mode6Preset {
   select: number;
   params: [number, number, number, number];
 }
-function toDmxIntensity(value) {
+function toDMXIntensity(value) {
   return Math.max(0, Math.min(255, Math.round(value * 255)));
 }
 
-const dmxIntensity = toDmxIntensity(intensity);
+const dmxIntensity = toDMXIntensity(intensity);
 
 const sequence: Mode6Preset[] = [
   {
@@ -78,11 +78,11 @@ async function run() {
     await new Promise((resolve) => setTimeout(resolve, stepMs));
   }
 
-  const idleDmxIntensity = toDmxIntensity(idleIntensity);
+  const idleDMXIntensity = toDMXIntensity(idleIntensity);
   const idleValues: number[] = [];
   for (const base of fixtures) {
     idleValues.push(
-      base, idleDmxIntensity,
+      base, idleDMXIntensity,
       base + 1, 255,
       base + 2, sequence[0].select,
       base + 3, sequence[0].params[0],

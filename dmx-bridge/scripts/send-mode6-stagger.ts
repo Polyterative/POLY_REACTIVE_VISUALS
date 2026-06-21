@@ -18,13 +18,13 @@ function clampByte(value) {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
 
-function toDmxIntensity(value) {
+function toDMXIntensity(value) {
   return clampByte(value * 255);
 }
 
 function valuesForFixture(fixture, runValue) {
   return [
-    fixture.base, toDmxIntensity(intensity),
+    fixture.base, toDMXIntensity(intensity),
     fixture.base + 1, runValue,
     fixture.base + 2, 55,
     fixture.base + 3, 10,
@@ -38,7 +38,7 @@ function readyValues(runValue) {
   const values: number[] = [];
   for (const fixture of fixtures) {
     values.push(
-      fixture.base, toDmxIntensity(0.01),
+      fixture.base, toDMXIntensity(0.01),
       fixture.base + 1, runValue,
       fixture.base + 2, 55,
       fixture.base + 3, 0,
