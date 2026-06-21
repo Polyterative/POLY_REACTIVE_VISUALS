@@ -17,6 +17,7 @@ Reasons:
 - Enttec Open DMX USB is stable around 30 Hz, which is limited for custom per-frame animation.
 - PT2c built-in FX are smoother than manually crossfading RGB values over DMX.
 - Two Mode 6 fixtures can be synchronized when both 7-channel blocks are sent in one atomic `/dmx/setmany` update.
+- PT2c Mode 6 effects are stateful/latching: starting one FX can keep its internal animation running after a later step or stopped transport unless the full 7-channel block is explicitly zeroed. Current sequencing treats blackout as a latched state too: the first inactive step sends one full zeroed block, then leaves those fixtures untouched until the next active step.
 - A third Mode 5 HSI fixture can be driven as a clocked sequencer voice from Ableton Link via OSC.
 
 Current fixture layout:
@@ -52,7 +53,7 @@ Runtime settings that used to live only in package script positional arguments a
 - Ableton Link clock OSC output: `127.0.0.1:9101`
 - OSC-to-DMX bridge: `127.0.0.1:9000`, `open-dmx-ftdi`, serial `B0011U7V`, 30 FPS
 - HSI fixture 3 at DMX address `015`, fixed-blue diagnostic sequence with all steps available for kick-envelope learning
-- Mode 6 fixtures at bases `1,8`, currently forced black while fixture 3 is isolated
+- Mode 6 fixtures at bases `1,8`, currently testing identical step-1 and step-2 FX triggers with black steps after them
 - Safety caps for bridge FPS and HSI/Mode 6 intensity
 
 Supervisor terminal commands:
@@ -93,12 +94,12 @@ This starts:
 - `pnpm dev:bridge:open-ftdi` -> OSC-to-DMX bridge on `127.0.0.1:9000`, using FTDI serial `B0011U7V`
 - `pnpm dev:seq:hsi:clocked` -> clocked HSI sequencer for fixture 3 at DMX address `015`
 
-Ableton Link transport is authoritative in this live stack: when Ableton is stopped, the sequencer holds the current DMX state and does not advance light steps.
-The live stack currently runs 8 light steps per 4/4 Ableton bar, so each step lands on an eighth-note division. Steps 2, 4, 6, and 8 are black/silent steps.
+Ableton Link transport is authoritative in this live stack: when Ableton is stopped, the sequencer does not advance light steps and sends a full Mode 6 blackout for fixtures 1 and 2 so latched PT2c system FX do not keep animating.
+The live stack currently runs 8 light steps per 4/4 Ableton bar, so each step lands on an eighth-note division.
 
-The supervisor watches source and config files, then restarts the full clock/bridge/sequencer stack after a debounced change.
+The supervisor can watch source and config files, then restart the full clock/bridge/sequencer stack after a debounced change. Live testing currently disables this watcher in `config.dmx.json` so file edits do not create surprise lighting restarts.
 
-On every bridge startup or watch restart, the DMX bridge first shows a one-second white startup cue before it opens the OSC listener. This makes restarts visible on the fixtures and prevents clock/sequencer events from immediately hiding the restart.
+Startup cues are configurable with `startupCueMs`; live testing currently sets them to `0` so restarting the TUI does not inject a timed white flash before the OSC listener opens.
 
 For safe development without Ableton Link or DMX hardware output:
 
@@ -230,12 +231,12 @@ pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --kick-memor
 
 `--kick-memory-rate 0` disables learning. Higher values migrate faster to the current kick pattern; lower values retain more history. Quiet envelope values can learn true black.
 
-In memory mode, learned HSI steps start at black, Mode 6 intensity follows the learned step level, and a missing kick envelope is treated as silence after `--kick-silence-ms` milliseconds so a stale OSC value cannot hold the sequence on.
+In memory mode, learned HSI steps start at black, and Mode 6 intensity can either follow the learned step level or use fixed intensity with `--mode6-memory-rate 0`. Envelope stale detection is optional: `--kick-silence-ms 0` disables the timeout so the last received kick value remains valid, while a positive value treats the input as stale after that many milliseconds.
 
 `/5` is forwarded to `/percussion` for a combined hats/percussion group. The sequencer peak-holds fast percussion values between clock steps, alternates learned intensity focus between kick and percussion every 4 beats, and adds a live transient accent so very fast hats can still be visible immediately:
 
 ```sh
-pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --kick-memory-rate 0.40 --percussion-address /percussion --percussion-silence-ms 600 --percussion-accent-amount 0.80 --percussion-accent-decay 0.35 --intensity-source-switch-beats 4 --intensity-source-blend-rate 1.00
+pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --kick-memory-rate 0.40 --percussion-address /percussion --percussion-silence-ms 0 --percussion-accent-amount 0.80 --percussion-accent-decay 0.35 --intensity-source-switch-beats 4 --intensity-source-blend-rate 1.00
 ```
 
 The sequencer also has a first parameter-lock prototype: `/5` loop energy rotates the hue of step 1 once per 8-step loop. Locks target the base parameter value plus an offset so they do not drift indefinitely. This is modeled as an array of per-step locks so more instrument-to-step mappings can be added later, similar to Elektron-style parameter locks:
@@ -250,7 +251,7 @@ The same loop-learning path can merge additional control streams into other ligh
 pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --kick-memory-rate 0.18 --lfo-address /lfo/1 --lfo-hue-amount 0.30 --lfo-hue-memory-rate 0.18
 ```
 
-If `/L1` stops arriving, it returns to the neutral midpoint after `--lfo-silence-ms` milliseconds, so missing LFO data does not keep rotating the color.
+If `/L1` stops arriving and `--lfo-silence-ms` is positive, it returns to the neutral midpoint after that many milliseconds. `--lfo-silence-ms 0` disables that stale timeout for live testing.
 
 For testing without Ableton Link, use the internal fallback clock:
 

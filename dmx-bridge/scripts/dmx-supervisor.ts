@@ -55,6 +55,7 @@ interface BridgeRuntimeConfig {
   device?: string;
   config: string;
   fps: number;
+  startupCueMs?: number;
 }
 
 interface SequencerConfig {
@@ -69,6 +70,7 @@ interface SequencerConfig {
   seed: number;
   transitionFrames?: number;
   transitionIntervalMs?: number;
+  startupCueMs?: number;
   diagnostic?: string;
   blackSteps?: number[];
   mode6Bases?: number[];
@@ -369,6 +371,12 @@ function validateVariant(config: SupervisorConfig, variantName: string, variant:
   if ((variant.sequencer.mode6RetriggerMs ?? 0) < 0) {
     throw new Error('sequencer.mode6RetriggerMs must be greater than or equal to 0');
   }
+  if ((variant.bridge.startupCueMs ?? 0) < 0) {
+    throw new Error('bridge.startupCueMs must be greater than or equal to 0');
+  }
+  if ((variant.sequencer.startupCueMs ?? 0) < 0) {
+    throw new Error('sequencer.startupCueMs must be greater than or equal to 0');
+  }
   validateStepEffectMap(variant.sequencer.mode6StepEffects, variant.sequencer.steps, 'sequencer.mode6StepEffects');
 
   if (variantName === 'live' && variant.bridge.driver === 'open-dmx-ftdi' && !variant.bridge.serial) {
@@ -421,6 +429,7 @@ function buildBridgeArgs(bridge: BridgeRuntimeConfig): string[] {
   ];
   pushFlag(args, '--serial', bridge.serial);
   pushFlag(args, '--device', bridge.device);
+  pushFlag(args, '--startup-cue-ms', bridge.startupCueMs);
   return args;
 }
 
@@ -442,6 +451,7 @@ function buildSequencerArgs(sequencer: SequencerConfig): string[] {
 
   pushFlag(args, '--transition-frames', sequencer.transitionFrames);
   pushFlag(args, '--transition-interval-ms', sequencer.transitionIntervalMs);
+  pushFlag(args, '--startup-cue-ms', sequencer.startupCueMs);
   pushFlag(args, '--diagnostic', sequencer.diagnostic);
   pushFlag(args, '--black-steps', numberList(sequencer.blackSteps));
   pushFlag(args, '--mode6-bases', numberList(sequencer.mode6Bases));
@@ -535,7 +545,7 @@ class Supervisor {
     this.restartDelayMs = config.restart?.delayMs ?? 1500;
     this.maxRestarts = config.restart?.maxRestarts ?? 8;
     this.shutdownGraceMs = config.shutdown?.graceMs ?? 3500;
-    this.statusIntervalMs = (config.statusIntervalSeconds ?? 15) * 1000;
+    this.statusIntervalMs = Math.max(0, config.statusIntervalSeconds ?? 15) * 1000;
     this.watchDebounceMs = config.watch?.debounceMs ?? 500;
   }
 
@@ -545,7 +555,9 @@ class Supervisor {
       this.startChild(child);
     }
 
-    this.statusTimer = setInterval(() => this.printStatus(), this.statusIntervalMs);
+    if (this.statusIntervalMs > 0) {
+      this.statusTimer = setInterval(() => this.printStatus(), this.statusIntervalMs);
+    }
     this.setupSignals();
     this.setupInput();
     this.setupFileWatchers();
@@ -565,7 +577,7 @@ class Supervisor {
       restartDelayMs: config.restart?.delayMs ?? 1500,
       maxRestarts: config.restart?.maxRestarts ?? 8,
       shutdownGraceMs: config.shutdown?.graceMs ?? 3500,
-      statusIntervalMs: (config.statusIntervalSeconds ?? 15) * 1000,
+      statusIntervalMs: Math.max(0, config.statusIntervalSeconds ?? 15) * 1000,
       watchDebounceMs: config.watch?.debounceMs ?? 500,
     };
   }

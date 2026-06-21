@@ -12,14 +12,14 @@ const seed = Number(process.argv[10] || 0);
 const ignorePlayState = process.argv.includes('--ignore-play');
 const transitionFrames = getNumberFlag('--transition-frames', 6);
 const transitionIntervalMs = getNumberFlag('--transition-interval-ms', 40);
-const STARTUP_CUE_MS = 1000;
+const startupCueMs = getNumberFlag('--startup-cue-ms', 0);
 const diagnosticMode = getStringFlag('--diagnostic', '');
 const blackStepNumbers = parseStepNumberSet(getStringFlag('--black-steps', ''));
 const kickAddress = getStringFlag('--kick-address', '/kick');
 const kickMemoryRate = getNumberFlag('--kick-memory-rate', 0);
-const kickSilenceMs = getNumberFlag('--kick-silence-ms', 250);
+const kickSilenceMs = getNumberFlag('--kick-silence-ms', 0);
 const percussionAddress = getStringFlag('--percussion-address', '/percussion');
-const percussionSilenceMs = getNumberFlag('--percussion-silence-ms', 120);
+const percussionSilenceMs = getNumberFlag('--percussion-silence-ms', 0);
 const percussionAccentAmount = getNumberFlag('--percussion-accent-amount', 0);
 const percussionAccentDecay = getNumberFlag('--percussion-accent-decay', 0.55);
 const percussionStepOneHueLockAmount = getNumberFlag('--percussion-step-one-hue-lock-amount', 0);
@@ -29,7 +29,7 @@ const intensitySourceBlendRate = getNumberFlag('--intensity-source-blend-rate', 
 const lfoAddress = getStringFlag('--lfo-address', '/lfo/1');
 const lfoHueAmount = getNumberFlag('--lfo-hue-amount', 0);
 const lfoHueMemoryRate = getNumberFlag('--lfo-hue-memory-rate', kickMemoryRate);
-const lfoSilenceMs = getNumberFlag('--lfo-silence-ms', 1000);
+const lfoSilenceMs = getNumberFlag('--lfo-silence-ms', 0);
 const mode6Bases = parsePositiveIntegerList(getStringFlag('--mode6-bases', ''));
 const mode6ActiveStepNumbers = parseStepNumberSet(getStringFlag('--mode6-active-steps', ''));
 const mode6Intensity = getNumberFlag('--mode6-intensity', 0.10);
@@ -72,6 +72,7 @@ let lastSequencePosition = -1;
 let intensitySourceBlend = 0;
 let mode6RetriggerId = 0;
 let currentMode6Select = MODE6_PULSING_SELECT;
+let mode6BlackoutLatched = false;
 
 function mulberry32(initialSeed) {
   let value = initialSeed >>> 0;
@@ -270,6 +271,10 @@ if (kickMemoryRate < 0 || kickMemoryRate > 1) {
 
 if (kickSilenceMs < 0) {
   throw new Error('--kick-silence-ms must be greater than or equal to 0');
+}
+
+if (startupCueMs < 0) {
+  throw new Error('--startup-cue-ms must be greater than or equal to 0');
 }
 
 if (percussionSilenceMs < 0) {
@@ -487,22 +492,26 @@ function applyParameterLocks() {
   }
 }
 
+function hasActiveSignal(lastSeenAt: number, timeoutMs: number) {
+  return lastSeenAt > 0 && (timeoutMs === 0 || Date.now() - lastSeenAt <= timeoutMs);
+}
+
 function recordKickSample(sequencePosition: number) {
-  const hasRecentKickEnvelope = lastKickEnvelopeAt > 0 && Date.now() - lastKickEnvelopeAt <= kickSilenceMs;
+  const hasRecentKickEnvelope = hasActiveSignal(lastKickEnvelopeAt, kickSilenceMs);
   kickLoopSamples[sequencePosition] = hadKickEnvelopeSinceStep || hasRecentKickEnvelope ? Math.max(kickEnvelope, kickPeakEnvelope) : 0;
   kickPeakEnvelope = hasRecentKickEnvelope ? kickEnvelope : 0;
   hadKickEnvelopeSinceStep = false;
 }
 
 function recordPercussionSample(sequencePosition: number) {
-  const hasRecentPercussionEnvelope = lastPercussionEnvelopeAt > 0 && Date.now() - lastPercussionEnvelopeAt <= percussionSilenceMs;
+  const hasRecentPercussionEnvelope = hasActiveSignal(lastPercussionEnvelopeAt, percussionSilenceMs);
   percussionLoopSamples[sequencePosition] = hadPercussionEnvelopeSinceStep || hasRecentPercussionEnvelope ? Math.max(percussionEnvelope, percussionPeakEnvelope) : 0;
   percussionPeakEnvelope = hasRecentPercussionEnvelope ? percussionEnvelope : 0;
   hadPercussionEnvelopeSinceStep = false;
 }
 
 function recordLfoSample(sequencePosition: number) {
-  const hasRecentLfoValue = lastLfoValueAt > 0 && Date.now() - lastLfoValueAt <= lfoSilenceMs;
+  const hasRecentLfoValue = hasActiveSignal(lastLfoValueAt, lfoSilenceMs);
   lfoLoopSamples[sequencePosition] = hasRecentLfoValue ? lfoValue : 0.5;
 }
 
@@ -546,6 +555,10 @@ function shouldRetriggerMode6(step: HsiStep) {
   return mode6Bases.length > 0
     && mode6RetriggerMs > 0
     && (mode6RetriggerStepNumbers.has(step.index + 1) || mode6StepEffects.has(step.index + 1));
+}
+
+function isMode6ActiveStep(step: HsiStep) {
+  return mode6ActiveStepNumbers.size === 0 || mode6ActiveStepNumbers.has(step.index + 1);
 }
 
 function mode6SelectForStep(step: HsiStep) {
@@ -620,7 +633,12 @@ function mode6ValuesFor(step: HsiStep, runValue = 0) {
     return mode6SimpleFirstHalfValuesFor(step, runValue);
   }
 
-  const isActiveStep = mode6ActiveStepNumbers.size === 0 || mode6ActiveStepNumbers.has(step.index + 1);
+  const isActiveStep = isMode6ActiveStep(step);
+  if (!isActiveStep) {
+    // PT2c Mode 6 FX latch internally; intensity/run zero alone can leave the previous FX engine moving.
+    return mode6BlackoutLatched ? [] : mode6BlackoutValues();
+  }
+
   const learnedIntensity = mode6MemoryRate > 0 ? mode6Memory[step.index] : mode6Intensity;
   const liveAccent = Math.max(kickEnvelope, percussionAccent) * mode6AccentAmount;
   const outputMode6Intensity = isActiveStep
@@ -663,7 +681,12 @@ function fixtureInitValues(step: HsiStep) {
 
 function sendDMXStep(step: HsiStep, mode6RunValue = 0) {
   return new Promise((resolve) => {
-    dmxClient.send('/dmx/setmany', ...valuesFor(step, mode6RunValue), resolve);
+    dmxClient.send('/dmx/setmany', ...valuesFor(step, mode6RunValue), () => {
+      if (mode6Bases.length > 0 && !mode6ForceBlack && !mode6SimpleFirstHalf) {
+        mode6BlackoutLatched = !isMode6ActiveStep(step);
+      }
+      resolve(undefined);
+    });
   });
 }
 
@@ -677,6 +700,23 @@ function sendMode6RunValue(runValue: number) {
   return new Promise((resolve) => {
     dmxClient.send('/dmx/setmany', ...mode6RunValues(runValue), resolve);
   });
+}
+
+function sendMode6Blackout() {
+  if (mode6Bases.length === 0) {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve) => {
+    dmxClient.send('/dmx/setmany', ...mode6BlackoutValues(), () => {
+      mode6BlackoutLatched = true;
+      resolve(undefined);
+    });
+  });
+}
+
+function cancelMode6RunReset() {
+  mode6RetriggerId += 1;
 }
 
 function scheduleMode6RunReset() {
@@ -750,28 +790,31 @@ console.log(`Clocked HSI sequencer listening on ${listenHost}:${listenPort}`);
 console.log(`DMX target ${dmxHost}:${dmxPort} base=${base} steps=${stepCount} intensity=${Math.round(stepIntensity * 100)}% minSat=${minSaturation} seed=${seed}`);
 console.log(`Kick envelope ${kickAddress} ${kickMemoryRate > 0 ? 'learns HSI intensity memory' : 'scales HSI intensity live'}`);
 console.log(`Intensity memory ${kickMemoryRate > 0 ? `enabled rate=${kickMemoryRate}; live output scale disabled` : 'disabled'}`);
-console.log(`Kick silence timeout ${kickSilenceMs}ms`);
-console.log(`Percussion envelope ${percussionAddress} peak-hold silence=${percussionSilenceMs}ms`);
+console.log(`Kick stale timeout ${kickSilenceMs > 0 ? `${kickSilenceMs}ms` : 'disabled'}`);
+console.log(`Percussion envelope ${percussionAddress} peak-hold stale timeout=${percussionSilenceMs > 0 ? `${percussionSilenceMs}ms` : 'disabled'}`);
 console.log(`Percussion live accent amount=${percussionAccentAmount} decay=${percussionAccentDecay}`);
 console.log(`Parameter locks ${parameterLocks.length > 0 ? parameterLocks.map((lock) => `${lock.name} step=${lock.step} ${lock.parameter} amount=${lock.amount} rate=${lock.memoryRate}`).join('; ') : 'none'}`);
 console.log(`Intensity source switch every ${intensitySourceSwitchBeats} beats blendRate=${intensitySourceBlendRate}`);
 console.log(`LFO hue ${lfoHueAmount > 0 ? `enabled address=${lfoAddress} amount=${lfoHueAmount} memoryRate=${lfoHueMemoryRate}` : 'disabled'}`);
-console.log(`LFO silence timeout ${lfoSilenceMs}ms`);
+console.log(`LFO stale timeout ${lfoSilenceMs > 0 ? `${lfoSilenceMs}ms` : 'disabled'}`);
 console.log(`Diagnostic mode ${diagnosticMode || 'off'}`);
 console.log(`Transport gate ${ignorePlayState ? 'disabled; advancing even while stopped' : 'enabled; holding while stopped'}`);
 console.log(`Color slew ${transitionFrames} frames every ${transitionIntervalMs}ms`);
-console.log(`Startup cue: white for ${STARTUP_CUE_MS}ms before clock listening`);
+console.log(`Startup cue ${startupCueMs > 0 ? `white for ${startupCueMs}ms before clock listening` : 'disabled'}`);
 console.log(`Black steps ${blackStepNumbers.size > 0 ? Array.from(blackStepNumbers).sort((a, b) => a - b).join(',') : 'none'}`);
 console.log(`Mode 6 bases ${mode6Bases.length > 0 ? mode6Bases.join(',') : 'none'}${mode6ForceBlack ? ' forced black' : mode6SimpleFirstHalf ? ` simple first-half effect=${mode6SimpleEffect} intensity=${Math.round(mode6SimpleIntensity * 100)}%` : ` shared intensity=${Math.round(mode6Intensity * 100)}% floor=${Math.round(mode6FloorIntensity * 100)}% memoryRate=${mode6MemoryRate} accent=${mode6AccentAmount} pulse=${mode6PulseMin}-${mode6PulseMax}`}`);
 console.log(`Mode 6 retrigger ${mode6ForceBlack ? 'disabled by force-black' : mode6SimpleFirstHalf ? 'clock-step only; no timer reset' : mode6RetriggerStepNumbers.size > 0 ? `steps=${Array.from(mode6RetriggerStepNumbers).sort((a, b) => a - b).join(',')} hold=${mode6RetriggerMs}ms` : 'disabled'}`);
 console.log(`Mode 6 step effects ${mode6StepEffects.size > 0 ? Array.from(mode6StepEffects.entries()).map(([step, effect]) => `${step}:${effect}`).join(',') : 'none'}`);
+console.log('Mode 6 inactive steps send one blackout, then leave fixtures untouched until the next active step');
 for (const step of steps) {
   console.log(`Step ${step.index + 1}: intensity=${Math.round(step.intensity * 100)}% hue=${step.hue} saturation=${step.saturation}`);
 }
 
 async function startListening() {
-  await sendStartupCue();
-  await delay(STARTUP_CUE_MS);
+  if (startupCueMs > 0) {
+    await sendStartupCue();
+    await delay(startupCueMs);
+  }
 
   server = new osc.Server(listenPort, listenHost, () => {
     console.log('Waiting for /clock/step messages');
@@ -827,6 +870,8 @@ async function startListening() {
       if (!isPlaying) {
         waitingForDownbeat = true;
         lastSequencePosition = -1;
+        cancelMode6RunReset();
+        await sendMode6Blackout();
       }
       lastPlayState = isPlaying;
       console.log(`Clock transport ${isPlaying ? 'play' : 'stop'}`);
@@ -864,7 +909,11 @@ async function startListening() {
     if (!step) {
       return;
     }
+    const isActiveMode6Step = isMode6ActiveStep(step);
     const shouldRetrigger = shouldRetriggerMode6(step);
+    if (!isActiveMode6Step) {
+      cancelMode6RunReset();
+    }
     await transitionToStep(step, shouldRetrigger ? 255 : 0);
     if (shouldRetrigger) {
       scheduleMode6RunReset();

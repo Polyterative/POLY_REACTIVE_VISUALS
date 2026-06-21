@@ -14,7 +14,7 @@ const READY_PRESET = {
   select: 55,
   params: [0, 128, 128, 20],
 };
-const STARTUP_CUE_MS = 1000;
+const DEFAULT_STARTUP_CUE_MS = 0;
 const STARTUP_CUE_INTENSITY = 26;
 const MODE_6_EFFECTS: Array<[number, string]> = [
   [0, 'Paparazzi'],
@@ -617,11 +617,27 @@ function shouldLogMessage(address: string) {
   return address !== '/dmx/setmany' && address !== '/1' && address !== '/5' && !address.match(/^\/L\d+$/) && !address.match(/^\/pt2c\/\d+\/rgb$/);
 }
 
+function numericArg(args: CliArgs, key: string, defaultValue: number) {
+  const rawValue = args[key];
+  if (rawValue === undefined || rawValue === false || rawValue === true) {
+    return defaultValue;
+  }
+  const value = Number(rawValue);
+  if (!Number.isFinite(value)) {
+    throw new Error(`Expected numeric value for --${key}`);
+  }
+  return value;
+}
+
 function start() {
   const args = parseArgs(process.argv);
   const config = loadConfig(args.config);
   const oscHost = String(args['osc-host'] || config.osc.host || '127.0.0.1');
   const oscPort = Number(args['osc-port'] || config.osc.port || 9000);
+  const startupCueMs = numericArg(args, 'startup-cue-ms', DEFAULT_STARTUP_CUE_MS);
+  if (startupCueMs < 0) {
+    throw new Error('--startup-cue-ms must be greater than or equal to 0');
+  }
   const dashboard = new TerminalDashboard(args.ui !== false && process.stdout.isTTY && process.stdin.isTTY);
   let dmxOutput = createDMXUniverse(config, args, dashboard);
   const dmxState = new Array(Number(args.channels || config.dmx.channels || 512)).fill(0);
@@ -769,17 +785,21 @@ function start() {
 
   async function runStartupCue() {
     applyDMXUpdate(buildStartupCueChannels(config), 'startup cue: white');
-    dashboard.log(`Startup cue: white for ${STARTUP_CUE_MS}ms before OSC listening`);
-    await delay(STARTUP_CUE_MS);
+    dashboard.log(`Startup cue: white for ${startupCueMs}ms before OSC listening`);
+    await delay(startupCueMs);
     if (!shuttingDown) {
       startOscServer();
     }
   }
 
-  runStartupCue().catch((error) => {
-    dashboard.error(`Startup cue failed: ${error instanceof Error ? error.message : String(error)}`);
-    shutdown();
-  });
+  if (startupCueMs > 0) {
+    runStartupCue().catch((error) => {
+      dashboard.error(`Startup cue failed: ${error instanceof Error ? error.message : String(error)}`);
+      shutdown();
+    });
+  } else {
+    startOscServer();
+  }
 
   function shutdown() {
     if (shuttingDown) {

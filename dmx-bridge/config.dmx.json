@@ -1,12 +1,15 @@
 {
   "version": 1,
-  "statusIntervalSeconds": 15,
+  "statusIntervalSeconds": 0,
   "restart": {
     "delayMs": 1500,
     "maxRestarts": 8
   },
   "shutdown": {
     "graceMs": 3500
+  },
+  "watch": {
+    "enabled": false
   },
   "safety": {
     "maxFps": 30,
@@ -29,7 +32,8 @@
         "driver": "open-dmx-ftdi",
         "serial": "B0011U7V",
         "config": "config.example.json",
-        "fps": 30
+        "fps": 30,
+        "startupCueMs": 0
       },
       "sequencer": {
         "listenHost": "127.0.0.1",
@@ -42,14 +46,21 @@
         "minSaturation": 200,
         "seed": 47,
         "transitionFrames": 1,
+        "startupCueMs": 0,
         "diagnostic": "fixed-blue",
         "mode6Bases": [1, 8],
         "mode6Intensity": 0.1,
-        "mode6ForceBlack": true,
+        "mode6MemoryRate": 0,
+        "mode6ActiveSteps": [1, 2],
+        "mode6FloorIntensity": 0,
+        "mode6RetriggerSteps": [1, 2],
+        "mode6RetriggerMs": 140,
+        "mode6StepEffects": "1:70,2:80",
         "kickAddress": "/kick",
         "kickMemoryRate": 0.4,
+        "kickSilenceMs": 0,
         "percussionAddress": "/percussion",
-        "percussionSilenceMs": 600,
+        "percussionSilenceMs": 0,
         "percussionAccentAmount": 0.8,
         "percussionAccentDecay": 0.35,
         "percussionStepOneHueLockAmount": 0.12,
@@ -59,6 +70,7 @@
         "lfoAddress": "/lfo/1",
         "lfoHueAmount": 0.3,
         "lfoHueMemoryRate": 0.18,
+        "lfoSilenceMs": 0,
         "quietPatterns": ["^DMX step="]
       }
     },
@@ -76,7 +88,8 @@
         "oscPort": 9000,
         "driver": "null",
         "config": "config.example.json",
-        "fps": 30
+        "fps": 30,
+        "startupCueMs": 0
       },
       "sequencer": {
         "listenHost": "127.0.0.1",
@@ -89,14 +102,21 @@
         "minSaturation": 200,
         "seed": 47,
         "transitionFrames": 1,
+        "startupCueMs": 0,
         "diagnostic": "fixed-blue",
         "mode6Bases": [1, 8],
         "mode6Intensity": 0.1,
-        "mode6ForceBlack": true,
+        "mode6MemoryRate": 0,
+        "mode6ActiveSteps": [1, 2],
+        "mode6FloorIntensity": 0,
+        "mode6RetriggerSteps": [1, 2],
+        "mode6RetriggerMs": 140,
+        "mode6StepEffects": "1:70,2:80",
         "kickAddress": "/kick",
         "kickMemoryRate": 0.4,
+        "kickSilenceMs": 0,
         "percussionAddress": "/percussion",
-        "percussionSilenceMs": 600,
+        "percussionSilenceMs": 0,
         "percussionAccentAmount": 0.8,
         "percussionAccentDecay": 0.35,
         "percussionStepOneHueLockAmount": 0.12,
@@ -106,6 +126,7 @@
         "lfoAddress": "/lfo/1",
         "lfoHueAmount": 0.3,
         "lfoHueMemoryRate": 0.18,
+        "lfoSilenceMs": 0,
         "quietPatterns": ["^DMX step="]
       }
     }
