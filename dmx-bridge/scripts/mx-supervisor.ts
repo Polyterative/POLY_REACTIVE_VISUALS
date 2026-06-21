@@ -72,6 +72,14 @@ interface SequencerConfig {
   kickAddress?: string;
   kickMemoryRate?: number;
   kickSilenceMs?: number;
+  percussionAddress?: string;
+  percussionSilenceMs?: number;
+  percussionAccentAmount?: number;
+  percussionAccentDecay?: number;
+  percussionStepOneHueLockAmount?: number;
+  parameterLockMemoryRate?: number;
+  intensitySourceSwitchBeats?: number;
+  intensitySourceBlendRate?: number;
   lfoAddress?: string;
   lfoHueAmount?: number;
   lfoHueMemoryRate?: number;
@@ -273,6 +281,17 @@ function validateVariant(config: SupervisorConfig, variantName: string, variant:
   if ((variant.sequencer.kickSilenceMs ?? 0) < 0) {
     throw new Error('sequencer.kickSilenceMs must be greater than or equal to 0');
   }
+  if ((variant.sequencer.percussionSilenceMs ?? 0) < 0) {
+    throw new Error('sequencer.percussionSilenceMs must be greater than or equal to 0');
+  }
+  assertUnitRange(variant.sequencer.percussionAccentAmount ?? 0, 'sequencer.percussionAccentAmount');
+  assertUnitRange(variant.sequencer.percussionAccentDecay ?? 0.55, 'sequencer.percussionAccentDecay');
+  assertUnitRange(variant.sequencer.percussionStepOneHueLockAmount ?? 0, 'sequencer.percussionStepOneHueLockAmount');
+  assertUnitRange(variant.sequencer.parameterLockMemoryRate ?? variant.sequencer.kickMemoryRate ?? 0, 'sequencer.parameterLockMemoryRate');
+  if ((variant.sequencer.intensitySourceSwitchBeats ?? 1) <= 0) {
+    throw new Error('sequencer.intensitySourceSwitchBeats must be greater than 0');
+  }
+  assertUnitRange(variant.sequencer.intensitySourceBlendRate ?? 0.5, 'sequencer.intensitySourceBlendRate');
   assertUnitRange(variant.sequencer.lfoHueAmount ?? 0, 'sequencer.lfoHueAmount');
   assertUnitRange(variant.sequencer.lfoHueMemoryRate ?? variant.sequencer.kickMemoryRate ?? 0, 'sequencer.lfoHueMemoryRate');
   if ((variant.sequencer.lfoSilenceMs ?? 0) < 0) {
@@ -371,6 +390,14 @@ function buildSequencerArgs(sequencer: SequencerConfig): string[] {
   pushFlag(args, '--kick-address', sequencer.kickAddress);
   pushFlag(args, '--kick-memory-rate', sequencer.kickMemoryRate);
   pushFlag(args, '--kick-silence-ms', sequencer.kickSilenceMs);
+  pushFlag(args, '--percussion-address', sequencer.percussionAddress);
+  pushFlag(args, '--percussion-silence-ms', sequencer.percussionSilenceMs);
+  pushFlag(args, '--percussion-accent-amount', sequencer.percussionAccentAmount);
+  pushFlag(args, '--percussion-accent-decay', sequencer.percussionAccentDecay);
+  pushFlag(args, '--percussion-step-one-hue-lock-amount', sequencer.percussionStepOneHueLockAmount);
+  pushFlag(args, '--parameter-lock-memory-rate', sequencer.parameterLockMemoryRate);
+  pushFlag(args, '--intensity-source-switch-beats', sequencer.intensitySourceSwitchBeats);
+  pushFlag(args, '--intensity-source-blend-rate', sequencer.intensitySourceBlendRate);
   pushFlag(args, '--lfo-address', sequencer.lfoAddress);
   pushFlag(args, '--lfo-hue-amount', sequencer.lfoHueAmount);
   pushFlag(args, '--lfo-hue-memory-rate', sequencer.lfoHueMemoryRate);

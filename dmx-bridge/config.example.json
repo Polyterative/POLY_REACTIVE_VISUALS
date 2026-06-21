@@ -113,6 +113,14 @@
         "address": "/kick"
       }
     },
+    "/5": {
+      "type": "forward",
+      "target": {
+        "host": "127.0.0.1",
+        "port": 9101,
+        "address": "/percussion"
+      }
+    },
     "/L1": {
       "type": "forward",
       "target": {

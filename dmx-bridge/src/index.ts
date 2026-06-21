@@ -612,7 +612,7 @@ function summarizeChannels(channels: DmxChannels) {
 }
 
 function shouldLogMessage(address: string) {
-  return address !== '/dmx/setmany' && address !== '/1' && !address.match(/^\/L\d+$/) && !address.match(/^\/pt2c\/\d+\/rgb$/);
+  return address !== '/dmx/setmany' && address !== '/1' && address !== '/5' && !address.match(/^\/L\d+$/) && !address.match(/^\/pt2c\/\d+\/rgb$/);
 }
 
 function start() {

@@ -232,6 +232,18 @@ pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --kick-memor
 
 In memory mode, learned HSI steps start at black, Mode 6 intensity follows the learned step level, and a missing kick envelope is treated as silence after `--kick-silence-ms` milliseconds so a stale OSC value cannot hold the sequence on.
 
+`/5` is forwarded to `/percussion` for a combined hats/percussion group. The sequencer peak-holds fast percussion values between clock steps, alternates learned intensity focus between kick and percussion every 4 beats, and adds a live transient accent so very fast hats can still be visible immediately:
+
+```sh
+pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --kick-memory-rate 0.40 --percussion-address /percussion --percussion-silence-ms 600 --percussion-accent-amount 0.80 --percussion-accent-decay 0.35 --intensity-source-switch-beats 4 --intensity-source-blend-rate 1.00
+```
+
+The sequencer also has a first parameter-lock prototype: `/5` loop energy rotates the hue of step 1 once per 8-step loop. Locks target the base parameter value plus an offset so they do not drift indefinitely. This is modeled as an array of per-step locks so more instrument-to-step mappings can be added later, similar to Elektron-style parameter locks:
+
+```sh
+pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --percussion-step-one-hue-lock-amount 0.12 --parameter-lock-memory-rate 0.50
+```
+
 The same loop-learning path can merge additional control streams into other light dimensions. `/L1` is forwarded to `/lfo/1`; with `--lfo-hue-amount 0.30`, the sequencer samples that normalized LFO per step and converges hue around the base color by up to 30% of the DMX hue wheel:
 
 ```sh

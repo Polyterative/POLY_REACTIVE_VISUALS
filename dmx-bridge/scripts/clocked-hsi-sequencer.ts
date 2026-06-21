@@ -18,6 +18,14 @@ const blackStepNumbers = parseStepNumberSet(getStringFlag('--black-steps', ''));
 const kickAddress = getStringFlag('--kick-address', '/kick');
 const kickMemoryRate = getNumberFlag('--kick-memory-rate', 0);
 const kickSilenceMs = getNumberFlag('--kick-silence-ms', 250);
+const percussionAddress = getStringFlag('--percussion-address', '/percussion');
+const percussionSilenceMs = getNumberFlag('--percussion-silence-ms', 120);
+const percussionAccentAmount = getNumberFlag('--percussion-accent-amount', 0);
+const percussionAccentDecay = getNumberFlag('--percussion-accent-decay', 0.55);
+const percussionStepOneHueLockAmount = getNumberFlag('--percussion-step-one-hue-lock-amount', 0);
+const parameterLockMemoryRate = getNumberFlag('--parameter-lock-memory-rate', kickMemoryRate);
+const intensitySourceSwitchBeats = getNumberFlag('--intensity-source-switch-beats', 8);
+const intensitySourceBlendRate = getNumberFlag('--intensity-source-blend-rate', 0.5);
 const lfoAddress = getStringFlag('--lfo-address', '/lfo/1');
 const lfoHueAmount = getNumberFlag('--lfo-hue-amount', 0);
 const lfoHueMemoryRate = getNumberFlag('--lfo-hue-memory-rate', kickMemoryRate);
@@ -35,11 +43,21 @@ let lastSentStep: HsiStep | null = null;
 let transitionId = 0;
 let server;
 let waitingForDownbeat = true;
-let kickEnvelope = 1;
+let kickEnvelope = 0;
+let kickPeakEnvelope = 0;
+let hadKickEnvelopeSinceStep = false;
 let lastKickEnvelopeAt = 0;
+let percussionEnvelope = 0;
+let percussionPeakEnvelope = 0;
+let percussionAccent = 0;
+let hadPercussionEnvelopeSinceStep = false;
+let lastPercussionEnvelopeAt = 0;
+let percussionMessagesSinceLoop = 0;
+let kickMessagesSinceLoop = 0;
 let lfoValue = 0.5;
 let lastLfoValueAt = 0;
 let lastSequencePosition = -1;
+let intensitySourceBlend = 0;
 
 function mulberry32(initialSeed) {
   let value = initialSeed >>> 0;
@@ -128,6 +146,16 @@ interface HsiStep {
   saturation: number;
 }
 
+interface ParameterLock {
+  name: string;
+  source: 'percussion';
+  sourceWindow: 'loopMax' | 'step';
+  step: number;
+  parameter: 'hue';
+  amount: number;
+  memoryRate: number;
+}
+
 function normalizeSteps(stepsToNormalize: HsiStep[]): HsiStep[] {
   return stepsToNormalize.map((step, index) => {
     if (blackStepNumbers.has(index + 1)) {
@@ -186,7 +214,21 @@ function createSteps(): HsiStep[] {
 const steps: HsiStep[] = createSteps();
 const baseHues = steps.map((step) => step.hue);
 const kickLoopSamples = new Array<number>(steps.length).fill(0);
+const percussionLoopSamples = new Array<number>(steps.length).fill(0);
 const lfoLoopSamples = new Array<number>(steps.length).fill(0.5);
+const parameterLocks: ParameterLock[] = [
+  ...(percussionStepOneHueLockAmount > 0
+    ? [{
+      name: 'percussion-step-one-hue',
+      source: 'percussion' as const,
+      sourceWindow: 'loopMax' as const,
+      step: 1,
+      parameter: 'hue' as const,
+      amount: percussionStepOneHueLockAmount,
+      memoryRate: parameterLockMemoryRate,
+    }]
+    : []),
+];
 
 if (kickMemoryRate < 0 || kickMemoryRate > 1) {
   throw new Error('--kick-memory-rate must be between 0 and 1');
@@ -194,6 +236,34 @@ if (kickMemoryRate < 0 || kickMemoryRate > 1) {
 
 if (kickSilenceMs < 0) {
   throw new Error('--kick-silence-ms must be greater than or equal to 0');
+}
+
+if (percussionSilenceMs < 0) {
+  throw new Error('--percussion-silence-ms must be greater than or equal to 0');
+}
+
+if (percussionAccentAmount < 0 || percussionAccentAmount > 1) {
+  throw new Error('--percussion-accent-amount must be between 0 and 1');
+}
+
+if (percussionAccentDecay < 0 || percussionAccentDecay > 1) {
+  throw new Error('--percussion-accent-decay must be between 0 and 1');
+}
+
+if (percussionStepOneHueLockAmount < 0 || percussionStepOneHueLockAmount > 1) {
+  throw new Error('--percussion-step-one-hue-lock-amount must be between 0 and 1');
+}
+
+if (parameterLockMemoryRate < 0 || parameterLockMemoryRate > 1) {
+  throw new Error('--parameter-lock-memory-rate must be between 0 and 1');
+}
+
+if (intensitySourceSwitchBeats <= 0) {
+  throw new Error('--intensity-source-switch-beats must be greater than 0');
+}
+
+if (intensitySourceBlendRate < 0 || intensitySourceBlendRate > 1) {
+  throw new Error('--intensity-source-blend-rate must be between 0 and 1');
 }
 
 if (lfoHueAmount < 0 || lfoHueAmount > 1) {
@@ -212,17 +282,37 @@ function canMemorizeStep(step: HsiStep) {
   return !blackStepNumbers.has(step.index + 1);
 }
 
-function applyKickMemory() {
+function targetIntensitySourceBlend(beat: number) {
+  const phase = Math.floor(beat / intensitySourceSwitchBeats) % 2;
+  return phase === 0 ? 0 : 1;
+}
+
+function sourceLabel(blend: number) {
+  if (blend <= 0.05) {
+    return 'kick';
+  }
+  if (blend >= 0.95) {
+    return 'percussion';
+  }
+  return 'mixed';
+}
+
+function applyIntensityMemory(beat: number) {
   if (kickMemoryRate <= 0) {
     return;
   }
+
+  const targetBlend = targetIntensitySourceBlend(beat);
+  intensitySourceBlend = lerp(intensitySourceBlend, targetBlend, intensitySourceBlendRate);
 
   for (const step of steps) {
     if (!canMemorizeStep(step)) {
       continue;
     }
 
-    const sampledEnvelope = clampUnit(kickLoopSamples[step.index] ?? 0);
+    const sampledKick = clampUnit(kickLoopSamples[step.index] ?? 0);
+    const sampledPercussion = clampUnit(percussionLoopSamples[step.index] ?? 0);
+    const sampledEnvelope = lerp(sampledKick, sampledPercussion, intensitySourceBlend);
     const targetIntensity = stepIntensity * sampledEnvelope;
     step.intensity = lerp(step.intensity, targetIntensity, kickMemoryRate);
   }
@@ -230,7 +320,11 @@ function applyKickMemory() {
   const memoryState = steps
     .map((step) => `${step.index + 1}:${Math.round(step.intensity * 255)}`)
     .join(' ');
-  console.log(`Kick memory learned loop -> ${memoryState}`);
+  const kickMax = Math.max(...kickLoopSamples);
+  const percussionMax = Math.max(...percussionLoopSamples);
+  console.log(`Intensity memory learned loop source=${sourceLabel(intensitySourceBlend)} blend=${intensitySourceBlend.toFixed(2)} target=${sourceLabel(targetBlend)} kickMax=${kickMax.toFixed(2)} percussionMax=${percussionMax.toFixed(2)} kickMsgs=${kickMessagesSinceLoop} percussionMsgs=${percussionMessagesSinceLoop} -> ${memoryState}`);
+  kickMessagesSinceLoop = 0;
+  percussionMessagesSinceLoop = 0;
 }
 
 function applyLfoHueMemory() {
@@ -252,9 +346,55 @@ function applyLfoHueMemory() {
   console.log(`LFO hue memory learned loop -> ${hueState}`);
 }
 
+function sourceSampleForParameterLock(lock: ParameterLock, stepIndex: number) {
+  if (lock.source === 'percussion') {
+    if (lock.sourceWindow === 'loopMax') {
+      return Math.max(...percussionLoopSamples);
+    }
+    return percussionLoopSamples[stepIndex] ?? 0;
+  }
+
+  return 0;
+}
+
+function applyParameterLocks() {
+  if (parameterLocks.length === 0) {
+    return;
+  }
+
+  const lockStates: string[] = [];
+  for (const lock of parameterLocks) {
+    const step = steps[lock.step - 1];
+    if (!step) {
+      continue;
+    }
+
+    const sourceValue = clampUnit(sourceSampleForParameterLock(lock, lock.step - 1));
+    if (lock.parameter === 'hue') {
+      const hueOffset = sourceValue * lock.amount * 255;
+      const targetHue = (baseHues[step.index] + hueOffset) % 256;
+      step.hue = interpolateHue(step.hue, targetHue, lock.memoryRate);
+      lockStates.push(`${lock.name}:source=${sourceValue.toFixed(2)} step=${lock.step} hue=${step.hue}`);
+    }
+  }
+
+  if (lockStates.length > 0) {
+    console.log(`Parameter locks applied -> ${lockStates.join(' | ')}`);
+  }
+}
+
 function recordKickSample(sequencePosition: number) {
   const hasRecentKickEnvelope = lastKickEnvelopeAt > 0 && Date.now() - lastKickEnvelopeAt <= kickSilenceMs;
-  kickLoopSamples[sequencePosition] = hasRecentKickEnvelope ? kickEnvelope : 0;
+  kickLoopSamples[sequencePosition] = hadKickEnvelopeSinceStep || hasRecentKickEnvelope ? Math.max(kickEnvelope, kickPeakEnvelope) : 0;
+  kickPeakEnvelope = hasRecentKickEnvelope ? kickEnvelope : 0;
+  hadKickEnvelopeSinceStep = false;
+}
+
+function recordPercussionSample(sequencePosition: number) {
+  const hasRecentPercussionEnvelope = lastPercussionEnvelopeAt > 0 && Date.now() - lastPercussionEnvelopeAt <= percussionSilenceMs;
+  percussionLoopSamples[sequencePosition] = hadPercussionEnvelopeSinceStep || hasRecentPercussionEnvelope ? Math.max(percussionEnvelope, percussionPeakEnvelope) : 0;
+  percussionPeakEnvelope = hasRecentPercussionEnvelope ? percussionEnvelope : 0;
+  hadPercussionEnvelopeSinceStep = false;
 }
 
 function recordLfoSample(sequencePosition: number) {
@@ -263,7 +403,8 @@ function recordLfoSample(sequencePosition: number) {
 }
 
 function hsiValuesFor(step: HsiStep) {
-  const outputIntensity = kickMemoryRate > 0 ? step.intensity : step.intensity * kickEnvelope;
+  const memoryIntensity = kickMemoryRate > 0 ? step.intensity : step.intensity * kickEnvelope;
+  const outputIntensity = clampUnit(memoryIntensity + (percussionAccent * percussionAccentAmount * stepIntensity));
   return [
     base, toDmxIntensity(outputIntensity),
     base + 1, step.hue,
@@ -294,7 +435,8 @@ function mode6ValuesFor(step: HsiStep) {
   }
 
   const learnedScale = stepIntensity > 0 ? clampUnit(step.intensity / stepIntensity) : 0;
-  const outputMode6Intensity = kickMemoryRate > 0 ? mode6Intensity * learnedScale : mode6Intensity;
+  const accentScale = percussionAccent * percussionAccentAmount;
+  const outputMode6Intensity = kickMemoryRate > 0 ? mode6Intensity * clampUnit(learnedScale + accentScale) : mode6Intensity;
 
   return mode6Bases.flatMap((mode6Base) => {
     return [
@@ -392,8 +534,12 @@ async function transitionToStep(step: HsiStep) {
 console.log(`Clocked HSI sequencer listening on ${listenHost}:${listenPort}`);
 console.log(`DMX target ${dmxHost}:${dmxPort} base=${base} steps=${stepCount} intensity=${Math.round(stepIntensity * 100)}% minSat=${minSaturation} seed=${seed}`);
 console.log(`Kick envelope ${kickAddress} ${kickMemoryRate > 0 ? 'learns HSI intensity memory' : 'scales HSI intensity live'}`);
-console.log(`Kick memory ${kickMemoryRate > 0 ? `enabled rate=${kickMemoryRate}; live output scale disabled` : 'disabled'}`);
+console.log(`Intensity memory ${kickMemoryRate > 0 ? `enabled rate=${kickMemoryRate}; live output scale disabled` : 'disabled'}`);
 console.log(`Kick silence timeout ${kickSilenceMs}ms`);
+console.log(`Percussion envelope ${percussionAddress} peak-hold silence=${percussionSilenceMs}ms`);
+console.log(`Percussion live accent amount=${percussionAccentAmount} decay=${percussionAccentDecay}`);
+console.log(`Parameter locks ${parameterLocks.length > 0 ? parameterLocks.map((lock) => `${lock.name} step=${lock.step} ${lock.parameter} amount=${lock.amount} rate=${lock.memoryRate}`).join('; ') : 'none'}`);
+console.log(`Intensity source switch every ${intensitySourceSwitchBeats} beats blendRate=${intensitySourceBlendRate}`);
 console.log(`LFO hue ${lfoHueAmount > 0 ? `enabled address=${lfoAddress} amount=${lfoHueAmount} memoryRate=${lfoHueMemoryRate}` : 'disabled'}`);
 console.log(`LFO silence timeout ${lfoSilenceMs}ms`);
 console.log(`Diagnostic mode ${diagnosticMode || 'off'}`);
@@ -420,7 +566,23 @@ async function startListening() {
       const nextEnvelope = Number(stepArg);
       if (Number.isFinite(nextEnvelope)) {
         kickEnvelope = clampUnit(nextEnvelope);
+        kickPeakEnvelope = Math.max(kickPeakEnvelope, kickEnvelope);
+        hadKickEnvelopeSinceStep = true;
+        kickMessagesSinceLoop += 1;
         lastKickEnvelopeAt = Date.now();
+      }
+      return;
+    }
+
+    if (address === percussionAddress) {
+      const nextEnvelope = Number(stepArg);
+      if (Number.isFinite(nextEnvelope)) {
+        percussionEnvelope = clampUnit(nextEnvelope);
+        percussionPeakEnvelope = Math.max(percussionPeakEnvelope, percussionEnvelope);
+        percussionAccent = Math.max(percussionAccent, percussionEnvelope);
+        hadPercussionEnvelopeSinceStep = true;
+        percussionMessagesSinceLoop += 1;
+        lastPercussionEnvelopeAt = Date.now();
       }
       return;
     }
@@ -468,12 +630,16 @@ async function startListening() {
     lastClockStep = clockStep;
     const sequencePosition = clockStep % steps.length;
     const isNewLoop = lastSequencePosition !== -1 && sequencePosition === 0 && lastSequencePosition !== 0;
+    const beat = Number(beatArg);
     if (isNewLoop) {
-      applyKickMemory();
+      applyIntensityMemory(Number.isFinite(beat) ? beat : 0);
       applyLfoHueMemory();
+      applyParameterLocks();
     }
     lastSequencePosition = sequencePosition;
+    percussionAccent *= percussionAccentDecay;
     recordKickSample(sequencePosition);
+    recordPercussionSample(sequencePosition);
     recordLfoSample(sequencePosition);
 
     const step = steps[sequencePosition];
