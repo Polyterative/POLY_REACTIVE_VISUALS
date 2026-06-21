@@ -83,7 +83,7 @@ Two-fixture addressing:
 Working synchronized command:
 
 ```sh
-pnpm send:mode6:sync 127.0.0.1 9000 pulsing 0.03
+pnpm example:send:mode6:sync 127.0.0.1 9000 pulsing 0.03
 ```
 
 The `/dmx/setmany` OSC command is important. It updates both fixture blocks in one DMX update so their internal FX engines start together.
@@ -112,7 +112,7 @@ Do not leave tests at full intensity. After tests, return fixtures to a visible 
 Use:
 
 ```sh
-pnpm send:mode6:sync 127.0.0.1 9000 pulsing 0.01
+pnpm example:send:mode6:sync 127.0.0.1 9000 pulsing 0.01
 ```
 
 For raw DMX:

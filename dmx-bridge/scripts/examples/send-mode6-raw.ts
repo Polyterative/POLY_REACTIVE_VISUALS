@@ -7,7 +7,7 @@ const intensity = Number(process.argv[5] || 0.20);
 const params = process.argv.slice(6, 10).map(Number);
 
 if (!Number.isFinite(effectSelect)) {
-  console.error('Usage: node scripts/send-mode6-raw.js <host> <port> <effect-select> [intensity] [param1] [param2] [param3] [param4]');
+  console.error('Usage: node scripts/examples/send-mode6-raw.js <host> <port> <effect-select> [intensity] [param1] [param2] [param3] [param4]');
   process.exit(2);
 }
 

@@ -79,7 +79,7 @@ Two fixture addresses:
 Working command:
 
 ```sh
-pnpm send:mode6:sync 127.0.0.1 9000 pulsing 0.03
+pnpm example:send:mode6:sync 127.0.0.1 9000 pulsing 0.03
 ```
 
 Result: both lights ran the same slow pulsing animation when the bridge used `/dmx/setmany` and both fixture blocks were sent atomically.
@@ -91,7 +91,7 @@ Important lesson: sending fixture 1 and fixture 2 in separate OSC messages can d
 The current reliable liveness check is:
 
 ```sh
-pnpm send:mode6:sync 127.0.0.1 9000 pulsing 0.20
+pnpm example:send:mode6:sync 127.0.0.1 9000 pulsing 0.20
 ```
 
 Result: visible and synchronized on both fixtures. Use it when confirming that the DMX bridge, Enttec interface, and PT2c fixtures are alive.
@@ -108,21 +108,21 @@ Calibration table:
 
 | Effect | Current test command | Observed result | Sequencing note |
 |---|---|---|---|
-| `pulsing` | `pnpm send:mode6:sync 127.0.0.1 9000 pulsing 0.20` | Visible, synchronized, reliable liveness test | Good baseline |
-| `pulsingAmber` / `pulsingBlue` / `pulsingMagenta` | `pnpm send:mode6:sync 127.0.0.1 9000 pulsingBlue 0.20` | Mode 6 HSI color control works. Amber, blue, and magenta are visible while keeping the internal pulsing animation fast and smooth | Best current route for specific colors without changing fixture profile. HSI params are `mode=10`, `hue`, `sat=255`, `frequency=60` |
-| `lightning` | `pnpm send:mode6:sync 127.0.0.1 9000 lightning 0.20` | Good and usable; starts with a slower fade/activation, then produces some strobe-like bursts | Has extra parameters; channel 6 is frequency (`1-10`, random above `100`). Needs frequency calibration before rhythmic sequencing |
-| `partyLights` | `pnpm send:mode6:sync 127.0.0.1 9000 partyLights 0.20` | Better with full saturation (`param1=255`) and frequency around `7` (`param2=60`) | Good candidate for saturated beat/cue changes; preset updated to `255/60/0/0` |
-| `faultyBulb` | `pnpm send:mode6:sync 127.0.0.1 9000 faultyBulb 0.20` | Initial preset was too slow. Faster CCT variant with `0/128/120/99` is better and usable | Use frequency 10 (`param4=99`) for a more readable fast faulty-bulb cue |
-| `copCar` | `pnpm send:mode6:sync 127.0.0.1 9000 copCar 0.20` | Not interesting in the current setup | Low priority for sequencing |
-| `tv` | `pnpm send:mode6:sync 127.0.0.1 9000 tv 0.20` | Initial preset was too slow. Natural CCT range with random frequency (`10/110/0/0`) is better but still slow | Low-to-medium priority; may work for subtle texture, not fast rhythmic cues |
-| `fire` | `pnpm send:mode6:sync 127.0.0.1 9000 fire 0.20` | Changes color/texture but does not visibly vary brightness enough | Useful as ambient color motion, not as a strong rhythmic cue unless paired with explicit intensity changes |
+| `pulsing` | `pnpm example:send:mode6:sync 127.0.0.1 9000 pulsing 0.20` | Visible, synchronized, reliable liveness test | Good baseline |
+| `pulsingAmber` / `pulsingBlue` / `pulsingMagenta` | `pnpm example:send:mode6:sync 127.0.0.1 9000 pulsingBlue 0.20` | Mode 6 HSI color control works. Amber, blue, and magenta are visible while keeping the internal pulsing animation fast and smooth | Best current route for specific colors without changing fixture profile. HSI params are `mode=10`, `hue`, `sat=255`, `frequency=60` |
+| `lightning` | `pnpm example:send:mode6:sync 127.0.0.1 9000 lightning 0.20` | Good and usable; starts with a slower fade/activation, then produces some strobe-like bursts | Has extra parameters; channel 6 is frequency (`1-10`, random above `100`). Needs frequency calibration before rhythmic sequencing |
+| `partyLights` | `pnpm example:send:mode6:sync 127.0.0.1 9000 partyLights 0.20` | Better with full saturation (`param1=255`) and frequency around `7` (`param2=60`) | Good candidate for saturated beat/cue changes; preset updated to `255/60/0/0` |
+| `faultyBulb` | `pnpm example:send:mode6:sync 127.0.0.1 9000 faultyBulb 0.20` | Initial preset was too slow. Faster CCT variant with `0/128/120/99` is better and usable | Use frequency 10 (`param4=99`) for a more readable fast faulty-bulb cue |
+| `copCar` | `pnpm example:send:mode6:sync 127.0.0.1 9000 copCar 0.20` | Not interesting in the current setup | Low priority for sequencing |
+| `tv` | `pnpm example:send:mode6:sync 127.0.0.1 9000 tv 0.20` | Initial preset was too slow. Natural CCT range with random frequency (`10/110/0/0`) is better but still slow | Low-to-medium priority; may work for subtle texture, not fast rhythmic cues |
+| `fire` | `pnpm example:send:mode6:sync 127.0.0.1 9000 fire 0.20` | Changes color/texture but does not visibly vary brightness enough | Useful as ambient color motion, not as a strong rhythmic cue unless paired with explicit intensity changes |
 
 ## Safety rule
 
 After tests, return fixtures to a visible safe ready state rather than leaving them at full output or fully blacked out. Use Mode 6 pulsing white at 1% intensity:
 
 ```sh
-pnpm send:mode6:sync 127.0.0.1 9000 pulsing 0.01
+pnpm example:send:mode6:sync 127.0.0.1 9000 pulsing 0.01
 ```
 
 For raw DMX, 1% intensity corresponds to approximately DMX value `3`.
@@ -163,7 +163,7 @@ Conclusion: the full DMX512 theoretical maximum is around 44 updates/s, but this
 Voltage Block-style random HSI sequencing was tested on fixture 3 with low output intensity:
 
 ```sh
-pnpm send:static:hsi:random 127.0.0.1 9000 15 4 130 0.20 200 0
+pnpm example:send:static:hsi:random 127.0.0.1 9000 15 4 130 0.20 200 0
 ```
 
 Working musical mapping at 130 BPM:

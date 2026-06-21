@@ -3,6 +3,7 @@
 - Work in the currently open local repository checkout and branch by default.
 - Do not create or use separate worktrees or child worktree sessions unless the user explicitly asks for that.
 - If orchestration is requested, prefer coordinating work in the active branch/session when possible; ask before spawning separate worktrees.
+- Never add a `Co-authored-by: Copilot` trailer to commits in this repository.
 
 ## DMX bridge runbook
 
@@ -53,7 +54,7 @@ The legacy concurrently command remains available if the supervisor itself is be
 
 ```sh
 cd dmx-bridge
-pnpm dev:dmx:raw
+pnpm example:dev:dmx:raw
 ```
 
 For safe development without DMX hardware output:

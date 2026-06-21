@@ -1,0 +1,158 @@
+import { clampByte, clampUnit, interpolateHue, lerp, smoothingAmount, toDMXIntensity } from './math';
+import type { HsiStep, SequencerConfig } from './types';
+
+export function hsiValuesFor(
+  config: SequencerConfig,
+  step: HsiStep,
+  kickEnvelope: number,
+  percussionAccent: number,
+) {
+  const memoryIntensity = config.kickMemoryRate > 0 ? step.intensity : step.intensity * kickEnvelope;
+  const outputIntensity = clampUnit(memoryIntensity + (percussionAccent * config.percussionAccentAmount * config.stepIntensity));
+  return [
+    config.base, toDMXIntensity(outputIntensity),
+    config.base + 1, step.hue,
+    config.base + 2, step.saturation,
+  ];
+}
+
+function hsiOnlyValuesFor(config: SequencerConfig, step: HsiStep) {
+  return [
+    config.base, toDMXIntensity(step.intensity),
+    config.base + 1, step.hue,
+    config.base + 2, step.saturation,
+  ];
+}
+
+export class HsiRenderer {
+  private renderTimer: NodeJS.Timeout | null = null;
+  private activeStep: HsiStep | null = null;
+  private renderedStep: HsiStep | null = null;
+  private lastRenderAt = 0;
+  private lastPacket = '';
+  private liveKickEnvelope = 0;
+  private livePercussionEnvelope = 0;
+
+  constructor(
+    private readonly config: SequencerConfig,
+    private readonly sendValues: (values: number[]) => void,
+    private readonly isTransportHeld: () => boolean,
+    private readonly getKickEnvelope: () => number,
+  ) {}
+
+  get enabled() {
+    return this.config.hsiRenderFps > 0;
+  }
+
+  get hasActiveStep() {
+    return Boolean(this.activeStep);
+  }
+
+  canApplyLiveEnvelope() {
+    return this.enabled && this.hasActiveStep && !this.isTransportHeld();
+  }
+
+  recordKickEnvelope(value: number) {
+    this.liveKickEnvelope = Math.max(this.liveKickEnvelope, value);
+  }
+
+  recordPercussionEnvelope(value: number) {
+    this.livePercussionEnvelope = Math.max(this.livePercussionEnvelope, value);
+  }
+
+  setActiveStep(step: HsiStep) {
+    this.activeStep = step;
+    if (this.enabled) {
+      this.renderFrame();
+    }
+  }
+
+  start() {
+    if (!this.enabled || this.renderTimer) {
+      return;
+    }
+    const intervalMs = Math.max(1, Math.round(1000 / this.config.hsiRenderFps));
+    this.renderTimer = setInterval(() => this.renderFrame(), intervalMs);
+  }
+
+  stop() {
+    if (!this.renderTimer) {
+      return;
+    }
+    clearInterval(this.renderTimer);
+    this.renderTimer = null;
+  }
+
+  blackout() {
+    this.liveKickEnvelope = 0;
+    this.livePercussionEnvelope = 0;
+    this.renderedStep = {
+      index: this.activeStep?.index ?? 0,
+      intensity: 0,
+      hue: 0,
+      saturation: 0,
+    };
+    this.sendRenderedStep(this.renderedStep);
+  }
+
+  private targetFor(step: HsiStep): HsiStep {
+    const memoryIntensity = (this.config.kickMemoryRate > 0 ? step.intensity : step.intensity * this.getKickEnvelope()) * this.config.hsiBaseIntensityScale;
+    const liveKickIntensity = this.liveKickEnvelope * this.config.hsiLiveKickAmount * this.config.stepIntensity;
+    const livePercussionIntensity = this.livePercussionEnvelope * this.config.hsiLivePercussionAmount * this.config.stepIntensity;
+    const outputIntensity = Math.min(this.config.stepIntensity, clampUnit(memoryIntensity + liveKickIntensity + livePercussionIntensity));
+
+    return {
+      index: step.index,
+      intensity: outputIntensity,
+      hue: step.hue,
+      saturation: step.saturation,
+    };
+  }
+
+  private decayLiveEnvelopes(deltaMs: number) {
+    const amount = smoothingAmount(deltaMs, this.config.hsiLiveAccentReleaseMs);
+    this.liveKickEnvelope = lerp(this.liveKickEnvelope, 0, amount);
+    this.livePercussionEnvelope = lerp(this.livePercussionEnvelope, 0, amount);
+  }
+
+  private renderFrame() {
+    const now = Date.now();
+    const deltaMs = this.lastRenderAt > 0 ? Math.max(1, now - this.lastRenderAt) : 1000 / this.config.hsiRenderFps;
+    this.lastRenderAt = now;
+
+    if (!this.activeStep || this.isTransportHeld()) {
+      this.decayLiveEnvelopes(deltaMs);
+      return;
+    }
+
+    const target = this.targetFor(this.activeStep);
+    if (!this.renderedStep) {
+      this.renderedStep = target;
+      this.sendRenderedStep(this.renderedStep);
+      this.decayLiveEnvelopes(deltaMs);
+      return;
+    }
+
+    const intensitySlewMs = target.intensity >= this.renderedStep.intensity
+      ? this.config.hsiIntensityAttackMs
+      : this.config.hsiIntensityReleaseMs;
+    this.renderedStep = {
+      index: target.index,
+      intensity: lerp(this.renderedStep.intensity, target.intensity, smoothingAmount(deltaMs, intensitySlewMs)),
+      hue: interpolateHue(this.renderedStep.hue, target.hue, smoothingAmount(deltaMs, this.config.hsiHueSlewMs)),
+      saturation: clampByte(lerp(this.renderedStep.saturation, target.saturation, smoothingAmount(deltaMs, this.config.hsiSaturationSlewMs))),
+    };
+    this.sendRenderedStep(this.renderedStep);
+    this.decayLiveEnvelopes(deltaMs);
+  }
+
+  private sendRenderedStep(step: HsiStep) {
+    const values = hsiOnlyValuesFor(this.config, step);
+    const packet = values.join(',');
+    if (packet === this.lastPacket) {
+      return;
+    }
+    this.lastPacket = packet;
+    this.sendValues(values);
+  }
+}

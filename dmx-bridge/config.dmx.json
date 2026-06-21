@@ -12,7 +12,7 @@
     "enabled": false
   },
   "safety": {
-    "maxFps": 30,
+    "maxFps": 40,
     "maxHsiIntensity": 0.1,
     "maxMode6Intensity": 0.1
   },
@@ -32,7 +32,7 @@
         "driver": "open-dmx-ftdi",
         "serial": "B0011U7V",
         "config": "config.example.json",
-        "fps": 30,
+        "fps": 40,
         "startupCueMs": 0
       },
       "sequencer": {
@@ -75,7 +75,7 @@
         "lfoHueAmount": 0.3,
         "lfoHueMemoryRate": 0.18,
         "lfoSilenceMs": 0,
-        "hsiRenderFps": 30,
+        "hsiRenderFps": 40,
         "hsiIntensityAttackMs": 35,
         "hsiIntensityReleaseMs": 110,
         "hsiHueSlewMs": 130,
@@ -101,7 +101,7 @@
         "oscPort": 9000,
         "driver": "null",
         "config": "config.example.json",
-        "fps": 30,
+        "fps": 40,
         "startupCueMs": 0
       },
       "sequencer": {
@@ -144,7 +144,7 @@
         "lfoHueAmount": 0.3,
         "lfoHueMemoryRate": 0.18,
         "lfoSilenceMs": 0,
-        "hsiRenderFps": 30,
+        "hsiRenderFps": 40,
         "hsiIntensityAttackMs": 35,
         "hsiIntensityReleaseMs": 110,
         "hsiHueSlewMs": 130,

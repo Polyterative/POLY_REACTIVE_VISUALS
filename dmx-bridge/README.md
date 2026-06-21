@@ -51,9 +51,9 @@ pnpm dev:dmx:supervised
 Runtime settings that used to live only in package script positional arguments are now in `config.dmx.json`, including:
 
 - Ableton Link clock OSC output: `127.0.0.1:9101`
-- OSC-to-DMX bridge: `127.0.0.1:9000`, `open-dmx-ftdi`, serial `B0011U7V`, 30 FPS
+- OSC-to-DMX bridge: `127.0.0.1:9000`, `open-dmx-ftdi`, serial `B0011U7V`, currently trialing 40 FPS
 - HSI fixture 3 at DMX address `015`, deterministic 8-step HSI sequence with all steps available for kick-envelope learning
-- HSI fixture 3 also uses a 30 FPS render layer: 8 musical steps set the base HSI target, learned base intensity is scaled down for headroom, while kick/percussion OSC can move intensity inside each step and hue/saturation slew smoothly between step targets
+- HSI fixture 3 also uses a DMX-rate render layer: 8 musical steps set the base HSI target, learned base intensity is scaled down for headroom, while kick/percussion OSC can move intensity inside each step and hue/saturation slew smoothly between step targets
 - Mode 6 fixtures at bases `1,8`, currently testing identical step-1 and step-2 FX triggers plus probability-gated random steps
 - Safety caps for bridge FPS and HSI/Mode 6 intensity
 
@@ -77,7 +77,7 @@ Validate the live and dry supervisor configs without starting child processes:
 pnpm dmx:supervisor:check
 ```
 
-Raw concurrently-based workflows remain available as `pnpm dev:dmx:raw` and `pnpm dev:dmx:raw:dry`.
+Raw concurrently-based workflows are kept as examples: `pnpm example:dev:dmx:raw` and `pnpm example:dev:dmx:raw:dry`.
 
 ## Development watch workflow
 
@@ -167,30 +167,32 @@ For headless/systemd-style runs or plain logs, disable the dashboard:
 pnpm start:open-ftdi -- --serial B0011U7V --no-ui
 ```
 
-## Mode 6 commands
+## Example Mode 6 commands
+
+The one-off sender scripts live under `scripts/examples/` and are exposed as `example:*` package scripts. They are useful for fixture experiments, but the supervised runtime above is the current product path.
 
 Send synchronized pulsing FX to both fixtures:
 
 ```sh
-pnpm send:mode6:sync 127.0.0.1 9000 pulsing 0.01
+pnpm example:send:mode6:sync 127.0.0.1 9000 pulsing 0.01
 ```
 
 Other available presets:
 
 ```sh
-pnpm send:mode6:sync 127.0.0.1 9000 fire 0.03
-pnpm send:mode6:sync 127.0.0.1 9000 partyLights 0.03
-pnpm send:mode6:sequence 127.0.0.1 9000 3000 0.03 0.01
+pnpm example:send:mode6:sync 127.0.0.1 9000 fire 0.03
+pnpm example:send:mode6:sync 127.0.0.1 9000 partyLights 0.03
+pnpm example:send:mode6:sequence 127.0.0.1 9000 3000 0.03 0.01
 ```
 
 Send one fixture only:
 
 ```sh
-pnpm send:mode6 127.0.0.1 9000 1 pulsing 0.03
-pnpm send:mode6 127.0.0.1 9000 2 pulsing 0.03
+pnpm example:send:mode6 127.0.0.1 9000 1 pulsing 0.03
+pnpm example:send:mode6 127.0.0.1 9000 2 pulsing 0.03
 ```
 
-For multi-fixture FX, prefer `send:mode6:sync`; it sends fixtures 1 and 2 in one `/dmx/setmany` update so their internal FX engines start together.
+For multi-fixture FX, prefer `example:send:mode6:sync`; it sends fixtures 1 and 2 in one `/dmx/setmany` update so their internal FX engines start together.
 
 ## Modular Ableton Link clocking
 
@@ -278,20 +280,20 @@ Current local finding: the `abletonlink` addon builds, follows Ableton Link BPM/
 Set fixture 1 to a low idle level:
 
 ```sh
-pnpm send:scene 127.0.0.1 9000 1 idle
+pnpm example:send:scene 127.0.0.1 9000 1 idle
 ```
 
 Black out fixture 1:
 
 ```sh
-pnpm send:scene 127.0.0.1 9000 1 blackout
+pnpm example:send:scene 127.0.0.1 9000 1 blackout
 ```
 
 Direct raw DMX is also available:
 
 ```sh
-pnpm send:test 127.0.0.1 9000 /dmx/channel 1 8
-pnpm send:range 127.0.0.1 9000 1 512 0
+pnpm example:send:test 127.0.0.1 9000 /dmx/channel 1 8
+pnpm example:send:range 127.0.0.1 9000 1 512 0
 ```
 
 ## Legacy Mode 1 tests
@@ -307,9 +309,9 @@ pnpm start:open-ftdi -- --serial B0011U7V --config config.mode1.example.json
 Then:
 
 ```sh
-pnpm send:scene 127.0.0.1 9000 1 white
-pnpm send:scene 127.0.0.1 9000 1 red
-pnpm send:fade 127.0.0.1 9000 1 red green 3000 30 hsv idle
+pnpm example:send:scene 127.0.0.1 9000 1 white
+pnpm example:send:scene 127.0.0.1 9000 1 red
+pnpm example:send:fade 127.0.0.1 9000 1 red green 3000 30 hsv idle
 ```
 
 Known Mode 1 issue: direct RGB or HSV crossfades can produce visible brightness changes and zig-zagging. The fixture is stable, but perceptual brightness is not smooth enough for the desired animation look.
