@@ -84,6 +84,8 @@ interface SequencerConfig {
   mode6RetriggerSteps?: number[];
   mode6RetriggerMs?: number;
   mode6StepEffects?: string;
+  mode6RandomSteps?: string;
+  mode6RandomEffects?: number[];
   mode6SimpleFirstHalf?: boolean;
   mode6ForceBlack?: boolean;
   mode6SimpleEffect?: number;
@@ -91,14 +93,17 @@ interface SequencerConfig {
   kickAddress?: string;
   kickMemoryRate?: number;
   kickSilenceMs?: number;
+  kickSampleMode?: string;
   percussionAddress?: string;
   percussionSilenceMs?: number;
+  percussionSampleMode?: string;
   percussionAccentAmount?: number;
   percussionAccentDecay?: number;
   percussionStepOneHueLockAmount?: number;
   parameterLockMemoryRate?: number;
   intensitySourceSwitchBeats?: number;
   intensitySourceBlendRate?: number;
+  intensityNormalize?: boolean;
   lfoAddress?: string;
   lfoHueAmount?: number;
   lfoHueMemoryRate?: number;
@@ -285,6 +290,30 @@ function validateStepEffectMap(value: string | undefined, maxStep: number, label
   }
 }
 
+function validateStepChanceMap(value: string | undefined, maxStep: number, label: string) {
+  if (!value) {
+    return;
+  }
+
+  for (const segment of value.split(',')) {
+    const [stepSegment, chanceSegment] = segment.split(':');
+    const step = Number(stepSegment?.trim());
+    const chance = Number(chanceSegment?.trim());
+    if (!Number.isInteger(step) || step < 1 || step > maxStep || !Number.isFinite(chance) || chance < 0 || chance > 1) {
+      throw new Error(`${label} must be a comma-separated list like 4:0.2,5:0.2 with valid steps and 0-1 probabilities`);
+    }
+  }
+}
+
+function validateEnvelopeSampleMode(value: string | undefined, label: string) {
+  if (value === undefined) {
+    return;
+  }
+  if (value !== 'peak' && value !== 'latest' && value !== 'average') {
+    throw new Error(`${label} must be "peak", "latest", or "average"`);
+  }
+}
+
 function validateVariant(config: SupervisorConfig, variantName: string, variant: DMXVariantConfig) {
   assertPositiveInteger(variant.clock.port, 'clock.port');
   assertPositiveInteger(variant.clock.steps, 'clock.steps');
@@ -335,9 +364,11 @@ function validateVariant(config: SupervisorConfig, variantName: string, variant:
   if ((variant.sequencer.kickSilenceMs ?? 0) < 0) {
     throw new Error('sequencer.kickSilenceMs must be greater than or equal to 0');
   }
+  validateEnvelopeSampleMode(variant.sequencer.kickSampleMode, 'sequencer.kickSampleMode');
   if ((variant.sequencer.percussionSilenceMs ?? 0) < 0) {
     throw new Error('sequencer.percussionSilenceMs must be greater than or equal to 0');
   }
+  validateEnvelopeSampleMode(variant.sequencer.percussionSampleMode, 'sequencer.percussionSampleMode');
   assertUnitRange(variant.sequencer.percussionAccentAmount ?? 0, 'sequencer.percussionAccentAmount');
   assertUnitRange(variant.sequencer.percussionAccentDecay ?? 0.55, 'sequencer.percussionAccentDecay');
   assertUnitRange(variant.sequencer.percussionStepOneHueLockAmount ?? 0, 'sequencer.percussionStepOneHueLockAmount');
@@ -370,6 +401,10 @@ function validateVariant(config: SupervisorConfig, variantName: string, variant:
   }
   if ((variant.sequencer.mode6RetriggerMs ?? 0) < 0) {
     throw new Error('sequencer.mode6RetriggerMs must be greater than or equal to 0');
+  }
+  validateStepChanceMap(variant.sequencer.mode6RandomSteps, variant.sequencer.steps, 'sequencer.mode6RandomSteps');
+  for (const effect of variant.sequencer.mode6RandomEffects ?? []) {
+    validateByteValue(effect, 'sequencer.mode6RandomEffects');
   }
   if ((variant.bridge.startupCueMs ?? 0) < 0) {
     throw new Error('bridge.startupCueMs must be greater than or equal to 0');
@@ -465,6 +500,8 @@ function buildSequencerArgs(sequencer: SequencerConfig): string[] {
   pushFlag(args, '--mode6-retrigger-steps', numberList(sequencer.mode6RetriggerSteps));
   pushFlag(args, '--mode6-retrigger-ms', sequencer.mode6RetriggerMs);
   pushFlag(args, '--mode6-step-effects', sequencer.mode6StepEffects);
+  pushFlag(args, '--mode6-random-steps', sequencer.mode6RandomSteps);
+  pushFlag(args, '--mode6-random-effects', numberList(sequencer.mode6RandomEffects));
   if (sequencer.mode6SimpleFirstHalf) {
     args.push('--mode6-simple-first-half');
   }
@@ -476,14 +513,19 @@ function buildSequencerArgs(sequencer: SequencerConfig): string[] {
   pushFlag(args, '--kick-address', sequencer.kickAddress);
   pushFlag(args, '--kick-memory-rate', sequencer.kickMemoryRate);
   pushFlag(args, '--kick-silence-ms', sequencer.kickSilenceMs);
+  pushFlag(args, '--kick-sample-mode', sequencer.kickSampleMode);
   pushFlag(args, '--percussion-address', sequencer.percussionAddress);
   pushFlag(args, '--percussion-silence-ms', sequencer.percussionSilenceMs);
+  pushFlag(args, '--percussion-sample-mode', sequencer.percussionSampleMode);
   pushFlag(args, '--percussion-accent-amount', sequencer.percussionAccentAmount);
   pushFlag(args, '--percussion-accent-decay', sequencer.percussionAccentDecay);
   pushFlag(args, '--percussion-step-one-hue-lock-amount', sequencer.percussionStepOneHueLockAmount);
   pushFlag(args, '--parameter-lock-memory-rate', sequencer.parameterLockMemoryRate);
   pushFlag(args, '--intensity-source-switch-beats', sequencer.intensitySourceSwitchBeats);
   pushFlag(args, '--intensity-source-blend-rate', sequencer.intensitySourceBlendRate);
+  if (sequencer.intensityNormalize) {
+    args.push('--intensity-normalize');
+  }
   pushFlag(args, '--lfo-address', sequencer.lfoAddress);
   pushFlag(args, '--lfo-hue-amount', sequencer.lfoHueAmount);
   pushFlag(args, '--lfo-hue-memory-rate', sequencer.lfoHueMemoryRate);

@@ -18,14 +18,17 @@ const blackStepNumbers = parseStepNumberSet(getStringFlag('--black-steps', ''));
 const kickAddress = getStringFlag('--kick-address', '/kick');
 const kickMemoryRate = getNumberFlag('--kick-memory-rate', 0);
 const kickSilenceMs = getNumberFlag('--kick-silence-ms', 0);
+const kickSampleMode = getEnvelopeSampleModeFlag('--kick-sample-mode', 'peak');
 const percussionAddress = getStringFlag('--percussion-address', '/percussion');
 const percussionSilenceMs = getNumberFlag('--percussion-silence-ms', 0);
+const percussionSampleMode = getEnvelopeSampleModeFlag('--percussion-sample-mode', 'peak');
 const percussionAccentAmount = getNumberFlag('--percussion-accent-amount', 0);
 const percussionAccentDecay = getNumberFlag('--percussion-accent-decay', 0.55);
 const percussionStepOneHueLockAmount = getNumberFlag('--percussion-step-one-hue-lock-amount', 0);
 const parameterLockMemoryRate = getNumberFlag('--parameter-lock-memory-rate', kickMemoryRate);
 const intensitySourceSwitchBeats = getNumberFlag('--intensity-source-switch-beats', 8);
 const intensitySourceBlendRate = getNumberFlag('--intensity-source-blend-rate', 0.5);
+const intensityNormalize = process.argv.includes('--intensity-normalize');
 const lfoAddress = getStringFlag('--lfo-address', '/lfo/1');
 const lfoHueAmount = getNumberFlag('--lfo-hue-amount', 0);
 const lfoHueMemoryRate = getNumberFlag('--lfo-hue-memory-rate', kickMemoryRate);
@@ -41,14 +44,27 @@ const mode6PulseMax = getNumberFlag('--mode6-pulse-max', 110);
 const mode6RetriggerStepNumbers = parseStepNumberSet(getStringFlag('--mode6-retrigger-steps', '1'));
 const mode6RetriggerMs = getNumberFlag('--mode6-retrigger-ms', 150);
 const mode6StepEffects = parseStepEffectMap(getStringFlag('--mode6-step-effects', ''));
+const mode6RandomStepChances = parseStepChanceMap(getStringFlag('--mode6-random-steps', ''));
+const mode6RandomEffects = parseByteList(getStringFlag('--mode6-random-effects', '0,10,20,30,40,60,70,80'));
 const mode6SimpleFirstHalf = process.argv.includes('--mode6-simple-first-half');
 const mode6ForceBlack = process.argv.includes('--mode6-force-black');
 const mode6SimpleEffect = getNumberFlag('--mode6-simple-effect', 70);
 const mode6SimpleIntensity = getNumberFlag('--mode6-simple-intensity', mode6Intensity);
 const MODE6_PULSING_SELECT = 50;
 const MODE6_STATIC_PARAMS = [10, 0, 255, 0];
+const MODE6_PRESET_PARAMS: Record<number, number[]> = {
+  0: [80, 0, 0, 0],
+  10: [101, 0, 80, 0],
+  20: [10, 110, 0, 0],
+  30: [10, 60, 0, 40],
+  40: [0, 128, 120, 99],
+  60: [80, 0, 0, 0],
+  70: [255, 60, 0, 0],
+  80: [80, 0, 0, 0],
+};
 
 const dmxClient = new osc.Client(dmxHost, dmxPort);
+const mode6Random = mulberry32((seed ^ 0xB5297A4D) >>> 0);
 let lastClockStep = -1;
 let lastPlayState: boolean | null = null;
 let lastSentStep: HsiStep | null = null;
@@ -57,10 +73,14 @@ let server;
 let waitingForDownbeat = true;
 let kickEnvelope = 0;
 let kickPeakEnvelope = 0;
+let kickEnvelopeSum = 0;
+let kickEnvelopeCount = 0;
 let hadKickEnvelopeSinceStep = false;
 let lastKickEnvelopeAt = 0;
 let percussionEnvelope = 0;
 let percussionPeakEnvelope = 0;
+let percussionEnvelopeSum = 0;
+let percussionEnvelopeCount = 0;
 let percussionAccent = 0;
 let hadPercussionEnvelopeSinceStep = false;
 let lastPercussionEnvelopeAt = 0;
@@ -73,6 +93,7 @@ let intensitySourceBlend = 0;
 let mode6RetriggerId = 0;
 let currentMode6Select = MODE6_PULSING_SELECT;
 let mode6BlackoutLatched = false;
+const activeRandomMode6Effects = new Map<number, number>();
 
 function mulberry32(initialSeed) {
   let value = initialSeed >>> 0;
@@ -133,6 +154,16 @@ function getStringFlag(name: string, defaultValue: string) {
   return value;
 }
 
+type EnvelopeSampleMode = 'peak' | 'latest' | 'average';
+
+function getEnvelopeSampleModeFlag(name: string, defaultValue: EnvelopeSampleMode): EnvelopeSampleMode {
+  const value = getStringFlag(name, defaultValue);
+  if (value !== 'peak' && value !== 'latest' && value !== 'average') {
+    throw new Error(`${name} must be "peak", "latest", or "average"`);
+  }
+  return value;
+}
+
 function parsePositiveIntegerList(value: string) {
   const values: number[] = [];
   if (!value) {
@@ -150,8 +181,44 @@ function parsePositiveIntegerList(value: string) {
   return values;
 }
 
+function parseByteList(value: string) {
+  const values: number[] = [];
+  if (!value) {
+    return values;
+  }
+
+  for (const segment of value.split(',')) {
+    const parsedValue = Number(segment.trim());
+    if (!Number.isInteger(parsedValue) || parsedValue < 0 || parsedValue > 255) {
+      throw new Error(`Expected ${value} to be a comma-separated list of 0-255 integers`);
+    }
+    values.push(parsedValue);
+  }
+
+  return values;
+}
+
 function parseStepNumberSet(value: string) {
   return new Set(parsePositiveIntegerList(value));
+}
+
+function parseStepChanceMap(value: string) {
+  const stepChances = new Map<number, number>();
+  if (!value) {
+    return stepChances;
+  }
+
+  for (const segment of value.split(',')) {
+    const [stepSegment, chanceSegment] = segment.split(':');
+    const step = Number(stepSegment?.trim());
+    const chance = Number(chanceSegment?.trim());
+    if (!Number.isInteger(step) || step < 1 || !Number.isFinite(chance) || chance < 0 || chance > 1) {
+      throw new Error(`Expected ${value} to be a comma-separated list like 4:0.2,5:0.2`);
+    }
+    stepChances.set(step, chance);
+  }
+
+  return stepChances;
 }
 
 function parseStepEffectMap(value: string) {
@@ -367,6 +434,16 @@ for (const step of mode6StepEffects.keys()) {
   }
 }
 
+for (const step of mode6RandomStepChances.keys()) {
+  if (step > stepCount) {
+    throw new Error(`--mode6-random-steps contains step ${step}, but step count is ${stepCount}`);
+  }
+}
+
+if (mode6RandomStepChances.size > 0 && mode6RandomEffects.length === 0) {
+  throw new Error('--mode6-random-effects must include at least one effect when --mode6-random-steps is set');
+}
+
 function canMemorizeStep(step: HsiStep) {
   return !blackStepNumbers.has(step.index + 1);
 }
@@ -386,6 +463,10 @@ function sourceLabel(blend: number) {
   return 'mixed';
 }
 
+function normalizeSample(value: number, maxValue: number) {
+  return maxValue > 0 ? clampUnit(value / maxValue) : 0;
+}
+
 function applyIntensityMemory(beat: number) {
   if (kickMemoryRate <= 0) {
     return;
@@ -393,6 +474,8 @@ function applyIntensityMemory(beat: number) {
 
   const targetBlend = targetIntensitySourceBlend(beat);
   intensitySourceBlend = lerp(intensitySourceBlend, targetBlend, intensitySourceBlendRate);
+  const kickMax = Math.max(...kickLoopSamples);
+  const percussionMax = Math.max(...percussionLoopSamples);
 
   for (const step of steps) {
     if (!canMemorizeStep(step)) {
@@ -401,7 +484,9 @@ function applyIntensityMemory(beat: number) {
 
     const sampledKick = clampUnit(kickLoopSamples[step.index] ?? 0);
     const sampledPercussion = clampUnit(percussionLoopSamples[step.index] ?? 0);
-    const sampledEnvelope = lerp(sampledKick, sampledPercussion, intensitySourceBlend);
+    const effectiveKick = intensityNormalize ? normalizeSample(sampledKick, kickMax) : sampledKick;
+    const effectivePercussion = intensityNormalize ? normalizeSample(sampledPercussion, percussionMax) : sampledPercussion;
+    const sampledEnvelope = lerp(effectiveKick, effectivePercussion, intensitySourceBlend);
     const targetIntensity = stepIntensity * sampledEnvelope;
     step.intensity = lerp(step.intensity, targetIntensity, kickMemoryRate);
   }
@@ -409,8 +494,6 @@ function applyIntensityMemory(beat: number) {
   const memoryState = steps
     .map((step) => `${step.index + 1}:${Math.round(step.intensity * 255)}`)
     .join(' ');
-  const kickMax = Math.max(...kickLoopSamples);
-  const percussionMax = Math.max(...percussionLoopSamples);
   console.log(`Intensity memory learned loop source=${sourceLabel(intensitySourceBlend)} blend=${intensitySourceBlend.toFixed(2)} target=${sourceLabel(targetBlend)} kickMax=${kickMax.toFixed(2)} percussionMax=${percussionMax.toFixed(2)} kickMsgs=${kickMessagesSinceLoop} percussionMsgs=${percussionMessagesSinceLoop} -> ${memoryState}`);
   kickMessagesSinceLoop = 0;
   percussionMessagesSinceLoop = 0;
@@ -493,20 +576,65 @@ function applyParameterLocks() {
 }
 
 function hasActiveSignal(lastSeenAt: number, timeoutMs: number) {
-  return lastSeenAt > 0 && (timeoutMs === 0 || Date.now() - lastSeenAt <= timeoutMs);
+  return timeoutMs > 0 && lastSeenAt > 0 && Date.now() - lastSeenAt <= timeoutMs;
+}
+
+function sampleEnvelope(
+  mode: EnvelopeSampleMode,
+  hadEnvelopeSinceStep: boolean,
+  latestEnvelope: number,
+  peakEnvelope: number,
+  envelopeSum: number,
+  envelopeCount: number,
+  lastEnvelopeAt: number,
+  timeoutMs: number,
+) {
+  if (hadEnvelopeSinceStep) {
+    if (mode === 'average') {
+      return envelopeCount > 0 ? envelopeSum / envelopeCount : latestEnvelope;
+    }
+    if (mode === 'latest') {
+      return latestEnvelope;
+    }
+    return Math.max(latestEnvelope, peakEnvelope);
+  }
+
+  return hasActiveSignal(lastEnvelopeAt, timeoutMs) ? latestEnvelope : 0;
 }
 
 function recordKickSample(sequencePosition: number) {
   const hasRecentKickEnvelope = hasActiveSignal(lastKickEnvelopeAt, kickSilenceMs);
-  kickLoopSamples[sequencePosition] = hadKickEnvelopeSinceStep || hasRecentKickEnvelope ? Math.max(kickEnvelope, kickPeakEnvelope) : 0;
+  kickLoopSamples[sequencePosition] = sampleEnvelope(
+    kickSampleMode,
+    hadKickEnvelopeSinceStep,
+    kickEnvelope,
+    kickPeakEnvelope,
+    kickEnvelopeSum,
+    kickEnvelopeCount,
+    lastKickEnvelopeAt,
+    kickSilenceMs,
+  );
   kickPeakEnvelope = hasRecentKickEnvelope ? kickEnvelope : 0;
+  kickEnvelopeSum = 0;
+  kickEnvelopeCount = 0;
   hadKickEnvelopeSinceStep = false;
 }
 
 function recordPercussionSample(sequencePosition: number) {
   const hasRecentPercussionEnvelope = hasActiveSignal(lastPercussionEnvelopeAt, percussionSilenceMs);
-  percussionLoopSamples[sequencePosition] = hadPercussionEnvelopeSinceStep || hasRecentPercussionEnvelope ? Math.max(percussionEnvelope, percussionPeakEnvelope) : 0;
+  percussionLoopSamples[sequencePosition] = sampleEnvelope(
+    percussionSampleMode,
+    hadPercussionEnvelopeSinceStep,
+    percussionEnvelope,
+    percussionPeakEnvelope,
+    percussionEnvelopeSum,
+    percussionEnvelopeCount,
+    lastPercussionEnvelopeAt,
+    percussionSilenceMs,
+  );
   percussionPeakEnvelope = hasRecentPercussionEnvelope ? percussionEnvelope : 0;
+  percussionEnvelopeSum = 0;
+  percussionEnvelopeCount = 0;
   hadPercussionEnvelopeSinceStep = false;
 }
 
@@ -554,17 +682,52 @@ function shouldRetriggerMode6(step: HsiStep) {
 
   return mode6Bases.length > 0
     && mode6RetriggerMs > 0
-    && (mode6RetriggerStepNumbers.has(step.index + 1) || mode6StepEffects.has(step.index + 1));
+    && (mode6RetriggerStepNumbers.has(step.index + 1)
+      || mode6StepEffects.has(step.index + 1)
+      || activeRandomMode6Effects.has(step.index + 1));
 }
 
 function isMode6ActiveStep(step: HsiStep) {
-  return mode6ActiveStepNumbers.size === 0 || mode6ActiveStepNumbers.has(step.index + 1);
+  return mode6ActiveStepNumbers.size === 0
+    || mode6ActiveStepNumbers.has(step.index + 1)
+    || activeRandomMode6Effects.has(step.index + 1);
+}
+
+function chooseMode6RandomEffect() {
+  const index = Math.floor(mode6Random() * mode6RandomEffects.length);
+  return mode6RandomEffects[index] ?? MODE6_PULSING_SELECT;
+}
+
+function prepareMode6RandomStep(step: HsiStep) {
+  const stepNumber = step.index + 1;
+  activeRandomMode6Effects.delete(stepNumber);
+
+  const chance = mode6RandomStepChances.get(stepNumber);
+  if (chance === undefined) {
+    return;
+  }
+
+  const roll = mode6Random();
+  if (roll >= chance) {
+    console.log(`Mode 6 random step ${stepNumber}: black roll=${roll.toFixed(2)} chance=${chance}`);
+    return;
+  }
+
+  const effect = chooseMode6RandomEffect();
+  activeRandomMode6Effects.set(stepNumber, effect);
+  console.log(`Mode 6 random step ${stepNumber}: effect=${effect} roll=${roll.toFixed(2)} chance=${chance}`);
 }
 
 function mode6SelectForStep(step: HsiStep) {
   const stepEffect = mode6StepEffects.get(step.index + 1);
   if (stepEffect !== undefined) {
     currentMode6Select = stepEffect;
+    return currentMode6Select;
+  }
+
+  const randomEffect = activeRandomMode6Effects.get(step.index + 1);
+  if (randomEffect !== undefined) {
+    currentMode6Select = randomEffect;
   }
   return currentMode6Select;
 }
@@ -574,17 +737,7 @@ function mode6ParamsFor(select: number, pulseShape: number, hue: number): number
     return [pulseShape, hue, MODE6_STATIC_PARAMS[2], MODE6_STATIC_PARAMS[3]];
   }
 
-  const presetParams: Record<number, number[]> = {
-    0: [80, 0, 0, 0],
-    10: [101, 0, 80, 0],
-    20: [10, 110, 0, 0],
-    30: [10, 60, 0, 40],
-    40: [0, 128, 120, 99],
-    60: [80, 0, 0, 0],
-    70: [255, 60, 0, 0],
-    80: [80, 0, 0, 0],
-  };
-  return presetParams[select] ?? [pulseShape, hue, MODE6_STATIC_PARAMS[2], MODE6_STATIC_PARAMS[3]];
+  return MODE6_PRESET_PARAMS[select] ?? [pulseShape, hue, MODE6_STATIC_PARAMS[2], MODE6_STATIC_PARAMS[3]];
 }
 
 function mode6SimpleFirstHalfValuesFor(step: HsiStep, runValue = 0) {
@@ -790,11 +943,11 @@ console.log(`Clocked HSI sequencer listening on ${listenHost}:${listenPort}`);
 console.log(`DMX target ${dmxHost}:${dmxPort} base=${base} steps=${stepCount} intensity=${Math.round(stepIntensity * 100)}% minSat=${minSaturation} seed=${seed}`);
 console.log(`Kick envelope ${kickAddress} ${kickMemoryRate > 0 ? 'learns HSI intensity memory' : 'scales HSI intensity live'}`);
 console.log(`Intensity memory ${kickMemoryRate > 0 ? `enabled rate=${kickMemoryRate}; live output scale disabled` : 'disabled'}`);
-console.log(`Kick stale timeout ${kickSilenceMs > 0 ? `${kickSilenceMs}ms` : 'disabled'}`);
-console.log(`Percussion envelope ${percussionAddress} peak-hold stale timeout=${percussionSilenceMs > 0 ? `${percussionSilenceMs}ms` : 'disabled'}`);
+console.log(`Kick sample mode=${kickSampleMode} stale timeout=${kickSilenceMs > 0 ? `${kickSilenceMs}ms` : 'disabled'}`);
+console.log(`Percussion envelope ${percussionAddress} sample mode=${percussionSampleMode} stale timeout=${percussionSilenceMs > 0 ? `${percussionSilenceMs}ms` : 'disabled'}`);
 console.log(`Percussion live accent amount=${percussionAccentAmount} decay=${percussionAccentDecay}`);
 console.log(`Parameter locks ${parameterLocks.length > 0 ? parameterLocks.map((lock) => `${lock.name} step=${lock.step} ${lock.parameter} amount=${lock.amount} rate=${lock.memoryRate}`).join('; ') : 'none'}`);
-console.log(`Intensity source switch every ${intensitySourceSwitchBeats} beats blendRate=${intensitySourceBlendRate}`);
+console.log(`Intensity source switch every ${intensitySourceSwitchBeats} beats blendRate=${intensitySourceBlendRate} normalize=${intensityNormalize ? 'on' : 'off'}`);
 console.log(`LFO hue ${lfoHueAmount > 0 ? `enabled address=${lfoAddress} amount=${lfoHueAmount} memoryRate=${lfoHueMemoryRate}` : 'disabled'}`);
 console.log(`LFO stale timeout ${lfoSilenceMs > 0 ? `${lfoSilenceMs}ms` : 'disabled'}`);
 console.log(`Diagnostic mode ${diagnosticMode || 'off'}`);
@@ -805,6 +958,7 @@ console.log(`Black steps ${blackStepNumbers.size > 0 ? Array.from(blackStepNumbe
 console.log(`Mode 6 bases ${mode6Bases.length > 0 ? mode6Bases.join(',') : 'none'}${mode6ForceBlack ? ' forced black' : mode6SimpleFirstHalf ? ` simple first-half effect=${mode6SimpleEffect} intensity=${Math.round(mode6SimpleIntensity * 100)}%` : ` shared intensity=${Math.round(mode6Intensity * 100)}% floor=${Math.round(mode6FloorIntensity * 100)}% memoryRate=${mode6MemoryRate} accent=${mode6AccentAmount} pulse=${mode6PulseMin}-${mode6PulseMax}`}`);
 console.log(`Mode 6 retrigger ${mode6ForceBlack ? 'disabled by force-black' : mode6SimpleFirstHalf ? 'clock-step only; no timer reset' : mode6RetriggerStepNumbers.size > 0 ? `steps=${Array.from(mode6RetriggerStepNumbers).sort((a, b) => a - b).join(',')} hold=${mode6RetriggerMs}ms` : 'disabled'}`);
 console.log(`Mode 6 step effects ${mode6StepEffects.size > 0 ? Array.from(mode6StepEffects.entries()).map(([step, effect]) => `${step}:${effect}`).join(',') : 'none'}`);
+console.log(`Mode 6 random steps ${mode6RandomStepChances.size > 0 ? Array.from(mode6RandomStepChances.entries()).map(([step, chance]) => `${step}:${Math.round(chance * 100)}%`).join(',') : 'none'} effects=${mode6RandomEffects.join(',') || 'none'}`);
 console.log('Mode 6 inactive steps send one blackout, then leave fixtures untouched until the next active step');
 for (const step of steps) {
   console.log(`Step ${step.index + 1}: intensity=${Math.round(step.intensity * 100)}% hue=${step.hue} saturation=${step.saturation}`);
@@ -827,6 +981,8 @@ async function startListening() {
       if (Number.isFinite(nextEnvelope)) {
         kickEnvelope = clampUnit(nextEnvelope);
         kickPeakEnvelope = Math.max(kickPeakEnvelope, kickEnvelope);
+        kickEnvelopeSum += kickEnvelope;
+        kickEnvelopeCount += 1;
         hadKickEnvelopeSinceStep = true;
         kickMessagesSinceLoop += 1;
         lastKickEnvelopeAt = Date.now();
@@ -839,6 +995,8 @@ async function startListening() {
       if (Number.isFinite(nextEnvelope)) {
         percussionEnvelope = clampUnit(nextEnvelope);
         percussionPeakEnvelope = Math.max(percussionPeakEnvelope, percussionEnvelope);
+        percussionEnvelopeSum += percussionEnvelope;
+        percussionEnvelopeCount += 1;
         percussionAccent = Math.max(percussionAccent, percussionEnvelope);
         hadPercussionEnvelopeSinceStep = true;
         percussionMessagesSinceLoop += 1;
@@ -909,6 +1067,7 @@ async function startListening() {
     if (!step) {
       return;
     }
+    prepareMode6RandomStep(step);
     const isActiveMode6Step = isMode6ActiveStep(step);
     const shouldRetrigger = shouldRetriggerMode6(step);
     if (!isActiveMode6Step) {

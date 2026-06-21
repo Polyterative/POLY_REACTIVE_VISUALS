@@ -53,7 +53,7 @@ Runtime settings that used to live only in package script positional arguments a
 - Ableton Link clock OSC output: `127.0.0.1:9101`
 - OSC-to-DMX bridge: `127.0.0.1:9000`, `open-dmx-ftdi`, serial `B0011U7V`, 30 FPS
 - HSI fixture 3 at DMX address `015`, fixed-blue diagnostic sequence with all steps available for kick-envelope learning
-- Mode 6 fixtures at bases `1,8`, currently testing identical step-1 and step-2 FX triggers with black steps after them
+- Mode 6 fixtures at bases `1,8`, currently testing identical step-1 and step-2 FX triggers plus probability-gated random steps
 - Safety caps for bridge FPS and HSI/Mode 6 intensity
 
 Supervisor terminal commands:
@@ -100,6 +100,8 @@ The live stack currently runs 8 light steps per 4/4 Ableton bar, so each step la
 The supervisor can watch source and config files, then restart the full clock/bridge/sequencer stack after a debounced change. Live testing currently disables this watcher in `config.dmx.json` so file edits do not create surprise lighting restarts.
 
 Startup cues are configurable with `startupCueMs`; live testing currently sets them to `0` so restarting the TUI does not inject a timed white flash before the OSC listener opens.
+
+Mode 6 steps can be probability-gated for controlled variation. `mode6RandomSteps` maps step numbers to hit probability, and `mode6RandomEffects` supplies the effect pool used when a random step hits. For example, `4:0.2,5:0.2` means steps 4 and 5 stay black 80% of the time and choose a random effect 20% of the time.
 
 For safe development without Ableton Link or DMX hardware output:
 
@@ -231,12 +233,12 @@ pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --kick-memor
 
 `--kick-memory-rate 0` disables learning. Higher values migrate faster to the current kick pattern; lower values retain more history. Quiet envelope values can learn true black.
 
-In memory mode, learned HSI steps start at black, and Mode 6 intensity can either follow the learned step level or use fixed intensity with `--mode6-memory-rate 0`. Envelope stale detection is optional: `--kick-silence-ms 0` disables the timeout so the last received kick value remains valid, while a positive value treats the input as stale after that many milliseconds.
+In memory mode, learned HSI steps start at black, and Mode 6 intensity can either follow the learned step level or use fixed intensity with `--mode6-memory-rate 0`. Envelope stale carry is optional: `--kick-silence-ms 0` disables cross-step carry so only values received during the current step are sampled, while a positive value keeps the last envelope valid for that many milliseconds. Envelope sampling can be `peak`, `latest`, or `average`; live testing uses `average` so dense OSC streams do not pin every step to peak brightness. `--intensity-normalize` expands each loop's sampled source back across the configured intensity range, preserving contrast when average samples top out below 1.0.
 
 `/5` is forwarded to `/percussion` for a combined hats/percussion group. The sequencer peak-holds fast percussion values between clock steps, alternates learned intensity focus between kick and percussion every 4 beats, and adds a live transient accent so very fast hats can still be visible immediately:
 
 ```sh
-pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --kick-memory-rate 0.40 --percussion-address /percussion --percussion-silence-ms 0 --percussion-accent-amount 0.80 --percussion-accent-decay 0.35 --intensity-source-switch-beats 4 --intensity-source-blend-rate 1.00
+pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --kick-memory-rate 0.40 --kick-sample-mode average --percussion-address /percussion --percussion-silence-ms 0 --percussion-sample-mode average --percussion-accent-amount 0.25 --percussion-accent-decay 0.35 --intensity-source-switch-beats 4 --intensity-source-blend-rate 1.00 --intensity-normalize
 ```
 
 The sequencer also has a first parameter-lock prototype: `/5` loop energy rotates the hue of step 1 once per 8-step loop. Locks target the base parameter value plus an offset so they do not drift indefinitely. This is modeled as an array of per-step locks so more instrument-to-step mappings can be added later, similar to Elektron-style parameter locks:

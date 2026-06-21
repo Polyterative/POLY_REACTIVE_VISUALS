@@ -4,7 +4,7 @@
 - Do not create or use separate worktrees or child worktree sessions unless the user explicitly asks for that.
 - If orchestration is requested, prefer coordinating work in the active branch/session when possible; ask before spawning separate worktrees.
 
-## DMX/MX bridge runbook
+## DMX bridge runbook
 
 The active DMX bridge lives in `dmx-bridge/`. It controls the Enttec Open DMX USB interface through the native FTDI helper and receives OSC on `127.0.0.1:9000`.
 
@@ -32,11 +32,11 @@ The native helper binary is generated at `dmx-bridge/native/open-dmx-ftdi` and i
 
 ### Development live stack
 
-When the user asks to start the DMX/MX server, prefer the supervised TypeScript runtime rather than the bridge alone. The MX supervisor starts the OSC-to-DMX bridge, the Ableton Link clock watcher, and the clocked sequencer, while reporting child PIDs, restart counts, ports, serial, and recent logs.
+When the user asks to start the DMX server, prefer the supervised TypeScript runtime rather than the bridge alone. The DMX supervisor starts the OSC-to-DMX bridge, the Ableton Link clock watcher, and the clocked sequencer, while reporting child PIDs, restart counts, ports, serial, and recent logs.
 
 ```sh
 cd dmx-bridge
-pnpm dev:mx:supervised
+pnpm dev:dmx:supervised
 ```
 
 This starts:
@@ -47,20 +47,20 @@ This starts:
 - OSC bridge listener: `127.0.0.1:9000`
 - Link clock OSC output: `127.0.0.1:9101`
 - FTDI serial: `B0011U7V`
-- Live runtime config: `dmx-bridge/config.mx.json`
+- Live runtime config: `dmx-bridge/config.dmx.json`
 
 The legacy concurrently command remains available if the supervisor itself is being debugged:
 
 ```sh
 cd dmx-bridge
-pnpm dev:mx
+pnpm dev:dmx:raw
 ```
 
 For safe development without DMX hardware output:
 
 ```sh
 cd dmx-bridge
-pnpm dev:mx:supervised:dry
+pnpm dev:dmx:supervised:dry
 ```
 
 If starting the stack from an agent as a detached process, write logs to a file so failures are visible:
@@ -68,18 +68,18 @@ If starting the stack from an agent as a detached process, write logs to a file 
 ```sh
 cd dmx-bridge
 mkdir -p logs
-nohup pnpm dev:mx:supervised > logs/dmx-dev-mx.log 2>&1 &
-tail -f logs/dmx-dev-mx.log
+nohup pnpm dev:dmx:supervised > logs/dmx-dev-dmx.log 2>&1 &
+tail -f logs/dmx-dev-dmx.log
 ```
 
 Useful verification commands:
 
 ```sh
-ps -ax -o pid,ppid,command | grep -E 'mx-supervisor|dev:mx|concurrently|tsx.*(index|link-clock|clocked-hsi)|open-dmx-ftdi|src/index\.ts|link-clock-to-osc\.ts|clocked-hsi-sequencer\.ts' | grep -v grep
+ps -ax -o pid,ppid,command | grep -E 'dmx-supervisor|dev:dmx|concurrently|tsx.*(index|link-clock|clocked-hsi)|open-dmx-ftdi|src/index\.ts|link-clock-to-osc\.ts|clocked-hsi-sequencer\.ts' | grep -v grep
 lsof -nP -iUDP:9000 2>/dev/null
 lsof -nP -iTCP:8081 -sTCP:LISTEN 2>/dev/null
 lsof -nP -iTCP:4200 -sTCP:LISTEN 2>/dev/null
-tail -80 logs/dmx-dev-mx.log
+tail -80 logs/dmx-dev-dmx.log
 ```
 
 Healthy bridge log lines include:
@@ -91,7 +91,7 @@ Healthy bridge log lines include:
 
 ### Sequencer/light test
 
-With `pnpm dev:mx:supervised` running, the clocked HSI sequencer for fixture 3 at DMX address `015` is already supervised. For manual sequencer-only testing:
+With `pnpm dev:dmx:supervised` running, the clocked HSI sequencer for fixture 3 at DMX address `015` is already supervised. For manual sequencer-only testing:
 
 ```sh
 cd dmx-bridge
@@ -113,14 +113,14 @@ When replacing a running stack, kill only the specific PIDs from the verificatio
 Example:
 
 ```sh
-kill <pnpm-dev-mx-pid> <concurrently-pid> <tsx-pid> <node-runtime-pid> <open-dmx-ftdi-pid>
+kill <pnpm-dev-dmx-pid> <concurrently-pid> <tsx-pid> <node-runtime-pid> <open-dmx-ftdi-pid>
 ```
 
 ### Validation before committing bridge changes
 
 ```sh
 cd dmx-bridge
-pnpm mx:supervisor:check
+pnpm dmx:supervisor:check
 pnpm typecheck
 pnpm build
 ```
