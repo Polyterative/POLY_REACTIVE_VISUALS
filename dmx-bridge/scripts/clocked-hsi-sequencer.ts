@@ -16,6 +16,12 @@ const STARTUP_CUE_MS = 1000;
 const diagnosticMode = getStringFlag('--diagnostic', '');
 const blackStepNumbers = parseStepNumberSet(getStringFlag('--black-steps', ''));
 const kickAddress = getStringFlag('--kick-address', '/kick');
+const kickMemoryRate = getNumberFlag('--kick-memory-rate', 0);
+const kickSilenceMs = getNumberFlag('--kick-silence-ms', 250);
+const lfoAddress = getStringFlag('--lfo-address', '/lfo/1');
+const lfoHueAmount = getNumberFlag('--lfo-hue-amount', 0);
+const lfoHueMemoryRate = getNumberFlag('--lfo-hue-memory-rate', kickMemoryRate);
+const lfoSilenceMs = getNumberFlag('--lfo-silence-ms', 1000);
 const mode6Bases = parsePositiveIntegerList(getStringFlag('--mode6-bases', ''));
 const mode6ActiveStepNumbers = parseStepNumberSet(getStringFlag('--mode6-active-steps', ''));
 const mode6Intensity = getNumberFlag('--mode6-intensity', 0.10);
@@ -30,6 +36,10 @@ let transitionId = 0;
 let server;
 let waitingForDownbeat = true;
 let kickEnvelope = 1;
+let lastKickEnvelopeAt = 0;
+let lfoValue = 0.5;
+let lastLfoValueAt = 0;
+let lastSequencePosition = -1;
 
 function mulberry32(initialSeed) {
   let value = initialSeed >>> 0;
@@ -52,6 +62,14 @@ function toDmxIntensity(value) {
 
 function clampUnit(value: number) {
   return Math.max(0, Math.min(1, value));
+}
+
+function lerp(from: number, to: number, amount: number) {
+  return from + ((to - from) * amount);
+}
+
+function sequenceInitialIntensity() {
+  return kickMemoryRate > 0 ? 0 : stepIntensity;
 }
 
 function getNumberFlag(name: string, defaultValue: number) {
@@ -121,24 +139,18 @@ function normalizeSteps(stepsToNormalize: HsiStep[]): HsiStep[] {
       };
     }
 
-    if (index === stepsToNormalize.length - 1) {
-      return {
-        ...step,
-        hue: 0,
-        saturation: 0,
-      };
-    }
-
     return step;
   });
 }
 
 function createSteps(): HsiStep[] {
+  const initialIntensity = sequenceInitialIntensity();
+
   if (diagnosticMode === 'fixed-hue') {
     const saturations = [200, 220, 240, 255];
     return normalizeSteps(Array.from({ length: stepCount }, (_, index) => ({
       index,
-      intensity: stepIntensity,
+      intensity: initialIntensity,
       hue: 0,
       saturation: saturations[index % saturations.length],
     })));
@@ -147,8 +159,17 @@ function createSteps(): HsiStep[] {
   if (diagnosticMode === 'fixed-color') {
     return normalizeSteps(Array.from({ length: stepCount }, (_, index) => ({
       index,
-      intensity: stepIntensity,
+      intensity: initialIntensity,
       hue: 0,
+      saturation: 255,
+    })));
+  }
+
+  if (diagnosticMode === 'fixed-blue') {
+    return normalizeSteps(Array.from({ length: stepCount }, (_, index) => ({
+      index,
+      intensity: initialIntensity,
+      hue: 170,
       saturation: 255,
     })));
   }
@@ -156,17 +177,95 @@ function createSteps(): HsiStep[] {
   const random = mulberry32(seed);
   return normalizeSteps(Array.from({ length: stepCount }, (_, index) => ({
     index,
-    intensity: stepIntensity,
+    intensity: initialIntensity,
     hue: clampByte(random() * 255),
     saturation: clampByte(minSaturation + (random() * (255 - minSaturation))),
   })));
 }
 
 const steps: HsiStep[] = createSteps();
+const baseHues = steps.map((step) => step.hue);
+const kickLoopSamples = new Array<number>(steps.length).fill(0);
+const lfoLoopSamples = new Array<number>(steps.length).fill(0.5);
+
+if (kickMemoryRate < 0 || kickMemoryRate > 1) {
+  throw new Error('--kick-memory-rate must be between 0 and 1');
+}
+
+if (kickSilenceMs < 0) {
+  throw new Error('--kick-silence-ms must be greater than or equal to 0');
+}
+
+if (lfoHueAmount < 0 || lfoHueAmount > 1) {
+  throw new Error('--lfo-hue-amount must be between 0 and 1');
+}
+
+if (lfoHueMemoryRate < 0 || lfoHueMemoryRate > 1) {
+  throw new Error('--lfo-hue-memory-rate must be between 0 and 1');
+}
+
+if (lfoSilenceMs < 0) {
+  throw new Error('--lfo-silence-ms must be greater than or equal to 0');
+}
+
+function canMemorizeStep(step: HsiStep) {
+  return !blackStepNumbers.has(step.index + 1);
+}
+
+function applyKickMemory() {
+  if (kickMemoryRate <= 0) {
+    return;
+  }
+
+  for (const step of steps) {
+    if (!canMemorizeStep(step)) {
+      continue;
+    }
+
+    const sampledEnvelope = clampUnit(kickLoopSamples[step.index] ?? 0);
+    const targetIntensity = stepIntensity * sampledEnvelope;
+    step.intensity = lerp(step.intensity, targetIntensity, kickMemoryRate);
+  }
+
+  const memoryState = steps
+    .map((step) => `${step.index + 1}:${Math.round(step.intensity * 255)}`)
+    .join(' ');
+  console.log(`Kick memory learned loop -> ${memoryState}`);
+}
+
+function applyLfoHueMemory() {
+  if (lfoHueAmount <= 0 || lfoHueMemoryRate <= 0) {
+    return;
+  }
+
+  for (const step of steps) {
+    const sampledLfo = clampUnit(lfoLoopSamples[step.index] ?? 0.5);
+    const centeredLfo = sampledLfo - 0.5;
+    const hueOffset = centeredLfo * lfoHueAmount * 255;
+    const targetHue = (baseHues[step.index] + hueOffset + 256) % 256;
+    step.hue = interpolateHue(step.hue, targetHue, lfoHueMemoryRate);
+  }
+
+  const hueState = steps
+    .map((step) => `${step.index + 1}:${step.hue}`)
+    .join(' ');
+  console.log(`LFO hue memory learned loop -> ${hueState}`);
+}
+
+function recordKickSample(sequencePosition: number) {
+  const hasRecentKickEnvelope = lastKickEnvelopeAt > 0 && Date.now() - lastKickEnvelopeAt <= kickSilenceMs;
+  kickLoopSamples[sequencePosition] = hasRecentKickEnvelope ? kickEnvelope : 0;
+}
+
+function recordLfoSample(sequencePosition: number) {
+  const hasRecentLfoValue = lastLfoValueAt > 0 && Date.now() - lastLfoValueAt <= lfoSilenceMs;
+  lfoLoopSamples[sequencePosition] = hasRecentLfoValue ? lfoValue : 0.5;
+}
 
 function hsiValuesFor(step: HsiStep) {
+  const outputIntensity = kickMemoryRate > 0 ? step.intensity : step.intensity * kickEnvelope;
   return [
-    base, toDmxIntensity(step.intensity * kickEnvelope),
+    base, toDmxIntensity(outputIntensity),
     base + 1, step.hue,
     base + 2, step.saturation,
   ];
@@ -194,9 +293,12 @@ function mode6ValuesFor(step: HsiStep) {
     return mode6BlackoutValues();
   }
 
+  const learnedScale = stepIntensity > 0 ? clampUnit(step.intensity / stepIntensity) : 0;
+  const outputMode6Intensity = kickMemoryRate > 0 ? mode6Intensity * learnedScale : mode6Intensity;
+
   return mode6Bases.flatMap((mode6Base) => {
     return [
-      mode6Base, toDmxIntensity(mode6Intensity),
+      mode6Base, toDmxIntensity(outputMode6Intensity),
       mode6Base + 1, 0,
       mode6Base + 2, MODE6_PULSING_SELECT,
       mode6Base + 3, MODE6_STATIC_PARAMS[0],
@@ -289,7 +391,11 @@ async function transitionToStep(step: HsiStep) {
 
 console.log(`Clocked HSI sequencer listening on ${listenHost}:${listenPort}`);
 console.log(`DMX target ${dmxHost}:${dmxPort} base=${base} steps=${stepCount} intensity=${Math.round(stepIntensity * 100)}% minSat=${minSaturation} seed=${seed}`);
-console.log(`Kick envelope ${kickAddress} scales HSI intensity`);
+console.log(`Kick envelope ${kickAddress} ${kickMemoryRate > 0 ? 'learns HSI intensity memory' : 'scales HSI intensity live'}`);
+console.log(`Kick memory ${kickMemoryRate > 0 ? `enabled rate=${kickMemoryRate}; live output scale disabled` : 'disabled'}`);
+console.log(`Kick silence timeout ${kickSilenceMs}ms`);
+console.log(`LFO hue ${lfoHueAmount > 0 ? `enabled address=${lfoAddress} amount=${lfoHueAmount} memoryRate=${lfoHueMemoryRate}` : 'disabled'}`);
+console.log(`LFO silence timeout ${lfoSilenceMs}ms`);
 console.log(`Diagnostic mode ${diagnosticMode || 'off'}`);
 console.log(`Transport gate ${ignorePlayState ? 'disabled; advancing even while stopped' : 'enabled; holding while stopped'}`);
 console.log(`Color slew ${transitionFrames} frames every ${transitionIntervalMs}ms`);
@@ -314,6 +420,16 @@ async function startListening() {
       const nextEnvelope = Number(stepArg);
       if (Number.isFinite(nextEnvelope)) {
         kickEnvelope = clampUnit(nextEnvelope);
+        lastKickEnvelopeAt = Date.now();
+      }
+      return;
+    }
+
+    if (address === lfoAddress) {
+      const nextLfoValue = Number(stepArg);
+      if (Number.isFinite(nextLfoValue)) {
+        lfoValue = clampUnit(nextLfoValue);
+        lastLfoValueAt = Date.now();
       }
       return;
     }
@@ -326,10 +442,12 @@ async function startListening() {
       if (isPlaying && !ignorePlayState) {
         waitingForDownbeat = true;
         lastClockStep = -1;
+        lastSequencePosition = -1;
         console.log('Clock transport play; waiting for step 1 downbeat');
       }
       if (!isPlaying) {
         waitingForDownbeat = true;
+        lastSequencePosition = -1;
       }
       lastPlayState = isPlaying;
       console.log(`Clock transport ${isPlaying ? 'play' : 'stop'}`);
@@ -348,7 +466,17 @@ async function startListening() {
 
     waitingForDownbeat = false;
     lastClockStep = clockStep;
-    const step = steps[clockStep % steps.length];
+    const sequencePosition = clockStep % steps.length;
+    const isNewLoop = lastSequencePosition !== -1 && sequencePosition === 0 && lastSequencePosition !== 0;
+    if (isNewLoop) {
+      applyKickMemory();
+      applyLfoHueMemory();
+    }
+    lastSequencePosition = sequencePosition;
+    recordKickSample(sequencePosition);
+    recordLfoSample(sequencePosition);
+
+    const step = steps[sequencePosition];
     if (!step) {
       return;
     }

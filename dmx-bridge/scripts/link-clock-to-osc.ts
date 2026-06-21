@@ -7,6 +7,7 @@ const steps = Number(process.argv[5] || 4);
 const mode = process.argv[6] || 'link';
 const quantum = 4;
 const startupAssumePlayMs = Number(optionValue('--startup-assume-play-ms') || 0);
+const verboseSteps = process.argv.includes('--verbose-steps');
 
 const client = new osc.Client(host, port);
 let lastStep = -1;
@@ -61,7 +62,9 @@ function sendClock(beat, currentBpm, playState = true) {
     client.send('/clock/bar', bar, beat, currentBpm, playState ? 1 : 0);
   }
   client.send('/clock/bpm', currentBpm);
-  console.log(`clock step=${step + 1}/${steps} beat=${beat.toFixed(3)} bar=${bar} bpm=${currentBpm.toFixed(2)} play=${playState ? 'on' : 'off'}`);
+  if (verboseSteps) {
+    console.log(`clock step=${step + 1}/${steps} beat=${beat.toFixed(3)} bar=${bar} bpm=${currentBpm.toFixed(2)} play=${playState ? 'on' : 'off'}`);
+  }
 }
 
 function startInternalClock() {

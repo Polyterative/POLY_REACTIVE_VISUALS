@@ -113,6 +113,14 @@
         "address": "/kick"
       }
     },
+    "/L1": {
+      "type": "forward",
+      "target": {
+        "host": "127.0.0.1",
+        "port": 9101,
+        "address": "/lfo/1"
+      }
+    },
 
     "/pt2c/1/intensity": { "fixture": "pt2c_1", "parameter": "intensity", "input": [0, 1] },
     "/pt2c/1/fx-run": { "fixture": "pt2c_1", "parameter": "fxRun", "input": [0, 255] },

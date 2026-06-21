@@ -17,6 +17,8 @@ class OpenDmxFtdiDriver {
   private child: import('child_process').ChildProcessByStdio<import('stream').Writable, import('stream').Readable, import('stream').Readable>;
   private log: (message: string) => void;
   private logError: (message: string) => void;
+  private closing = false;
+  private helperExited = false;
 
   constructor(options: OpenDmxFtdiDriverOptions) {
     if (!options.serial) {
@@ -54,15 +56,29 @@ class OpenDmxFtdiDriver {
     });
 
     this.child.on('exit', (code, signal) => {
+      this.helperExited = true;
       this.logError(`open-dmx-ftdi exited code=${code} signal=${signal}`);
+      if (!this.closing) {
+        this.logError('open-dmx-ftdi helper died unexpectedly; exiting bridge so the supervisor can restart it');
+        process.exitCode = 1;
+        setImmediate(() => process.exit(1));
+      }
     });
 
     this.child.on('error', (error: NodeJS.ErrnoException) => {
       this.logError(`open-dmx-ftdi failed to start: ${error.code || error.name}: ${error.message}`);
+      if (!this.closing) {
+        process.exitCode = 1;
+        setImmediate(() => process.exit(1));
+      }
     });
   }
 
   update(channels: DmxChannels) {
+    if (this.helperExited) {
+      this.logError('open-dmx-ftdi helper is not running; dropping DMX update');
+      return;
+    }
     const pairs = Object.entries(channels).flatMap(([channel, value]) => [channel, value]);
     const ok = this.child.stdin.write(`setmany ${pairs.join(' ')}\n`);
     if (!ok) {
@@ -71,6 +87,7 @@ class OpenDmxFtdiDriver {
   }
 
   close() {
+    this.closing = true;
     if (!this.child.killed) {
       this.child.kill('SIGTERM');
     }

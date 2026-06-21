@@ -34,8 +34,11 @@
     "dev:bridge:open-ftdi": "tsx watch src/index.ts --driver open-dmx-ftdi --serial B0011U7V --config config.example.json --fps 30",
     "dev:clock:link": "tsx watch scripts/link-clock-to-osc.ts 127.0.0.1 9101 130 8",
     "dev:clock:internal": "tsx watch scripts/link-clock-to-osc.ts 127.0.0.1 9101 130 8 internal",
-    "dev:seq:hsi:clocked": "tsx watch scripts/clocked-hsi-sequencer.ts 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --transition-frames 1 --black-steps 4,8 --mode6-bases 1,8 --mode6-active-steps 1,2 --mode6-intensity 0.10",
-    "dev:seq:hsi:clocked:dry": "tsx watch scripts/clocked-hsi-sequencer.ts 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --transition-frames 1 --black-steps 4,8 --mode6-bases 1,8 --mode6-active-steps 1,2 --mode6-intensity 0.10",
+    "dev:seq:hsi:clocked": "tsx watch scripts/clocked-hsi-sequencer.ts 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --transition-frames 1 --diagnostic fixed-blue --mode6-bases 1,8 --mode6-intensity 0.10 --kick-memory-rate 0.18 --lfo-address /lfo/1 --lfo-hue-amount 0.30 --lfo-hue-memory-rate 0.18",
+    "dev:seq:hsi:clocked:dry": "tsx watch scripts/clocked-hsi-sequencer.ts 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --transition-frames 1 --diagnostic fixed-blue --mode6-bases 1,8 --mode6-intensity 0.10 --kick-memory-rate 0.18 --lfo-address /lfo/1 --lfo-hue-amount 0.30 --lfo-hue-memory-rate 0.18",
+    "dev:mx:supervised": "tsx scripts/mx-supervisor.ts --variant live",
+    "dev:mx:supervised:dry": "tsx scripts/mx-supervisor.ts --variant dry",
+    "mx:supervisor:check": "tsx scripts/mx-supervisor.ts --variant live --check && tsx scripts/mx-supervisor.ts --variant dry --check",
     "dev:mx": "concurrently -n clock,bridge,seq -c cyan,magenta,green \"pnpm dev:clock:link\" \"pnpm dev:bridge:open-ftdi\" \"pnpm dev:seq:hsi:clocked\"",
     "dev:mx:dry": "concurrently -n clock,bridge,seq -c cyan,magenta,green \"pnpm dev:clock:internal\" \"pnpm dev:bridge:dry\" \"pnpm dev:seq:hsi:clocked:dry\""
   },

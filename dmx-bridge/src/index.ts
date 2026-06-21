@@ -612,7 +612,7 @@ function summarizeChannels(channels: DmxChannels) {
 }
 
 function shouldLogMessage(address: string) {
-  return address !== '/dmx/setmany' && address !== '/1' && !address.match(/^\/pt2c\/\d+\/rgb$/);
+  return address !== '/dmx/setmany' && address !== '/1' && !address.match(/^\/L\d+$/) && !address.match(/^\/pt2c\/\d+\/rgb$/);
 }
 
 function start() {
@@ -745,7 +745,9 @@ function start() {
 
         const channels = handleMappedMessage(config, address, messageArgs);
         if (!channels) {
-          dashboard.log(`Ignoring unmapped OSC address: ${address}`);
+          if (shouldLogMessage(address)) {
+            dashboard.log(`Ignoring unmapped OSC address: ${address}`);
+          }
           return;
         }
 

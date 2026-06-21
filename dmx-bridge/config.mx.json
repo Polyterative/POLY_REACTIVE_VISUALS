@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "statusIntervalSeconds": 15,
+  "restart": {
+    "delayMs": 1500,
+    "maxRestarts": 8
+  },
+  "shutdown": {
+    "graceMs": 3500
+  },
+  "safety": {
+    "maxFps": 30,
+    "maxHsiIntensity": 0.1,
+    "maxMode6Intensity": 0.1
+  },
+  "variants": {
+    "live": {
+      "description": "Ableton Link clock, Open DMX FTDI bridge, and the live HSI/Mode 6 sequencer.",
+      "clock": {
+        "host": "127.0.0.1",
+        "port": 9101,
+        "bpm": 130,
+        "steps": 8,
+        "mode": "link"
+      },
+      "bridge": {
+        "oscHost": "127.0.0.1",
+        "oscPort": 9000,
+        "driver": "open-dmx-ftdi",
+        "serial": "B0011U7V",
+        "config": "config.example.json",
+        "fps": 30
+      },
+      "sequencer": {
+        "listenHost": "127.0.0.1",
+        "listenPort": 9101,
+        "dmxHost": "127.0.0.1",
+        "dmxPort": 9000,
+        "base": 15,
+        "steps": 8,
+        "intensity": 0.1,
+        "minSaturation": 200,
+        "seed": 47,
+        "transitionFrames": 1,
+        "diagnostic": "fixed-blue",
+        "mode6Bases": [1, 8],
+        "mode6Intensity": 0.1,
+        "kickAddress": "/kick",
+        "kickMemoryRate": 0.18,
+        "lfoAddress": "/lfo/1",
+        "lfoHueAmount": 0.3,
+        "lfoHueMemoryRate": 0.18,
+        "quietPatterns": ["^DMX step="]
+      }
+    },
+    "dry": {
+      "description": "Internal clock and null DMX driver for simulator-friendly validation without hardware output.",
+      "clock": {
+        "host": "127.0.0.1",
+        "port": 9101,
+        "bpm": 130,
+        "steps": 8,
+        "mode": "internal"
+      },
+      "bridge": {
+        "oscHost": "127.0.0.1",
+        "oscPort": 9000,
+        "driver": "null",
+        "config": "config.example.json",
+        "fps": 30
+      },
+      "sequencer": {
+        "listenHost": "127.0.0.1",
+        "listenPort": 9101,
+        "dmxHost": "127.0.0.1",
+        "dmxPort": 9000,
+        "base": 15,
+        "steps": 8,
+        "intensity": 0.1,
+        "minSaturation": 200,
+        "seed": 47,
+        "transitionFrames": 1,
+        "diagnostic": "fixed-blue",
+        "mode6Bases": [1, 8],
+        "mode6Intensity": 0.1,
+        "kickAddress": "/kick",
+        "kickMemoryRate": 0.18,
+        "lfoAddress": "/lfo/1",
+        "lfoHueAmount": 0.3,
+        "lfoHueMemoryRate": 0.18,
+        "quietPatterns": ["^DMX step="]
+      }
+    }
+  }
+}

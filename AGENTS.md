@@ -32,59 +32,54 @@ The native helper binary is generated at `dmx-bridge/native/open-dmx-ftdi` and i
 
 ### Development live stack
 
-When the user asks to start the DMX/MX server, always start the full TypeScript watch workflow rather than the bridge alone. The live server must include the OSC-to-DMX bridge, the Ableton Link clock watcher, and the tablet UI stack.
+When the user asks to start the DMX/MX server, prefer the supervised TypeScript runtime rather than the bridge alone. The MX supervisor starts the OSC-to-DMX bridge, the Ableton Link clock watcher, and the clocked sequencer, while reporting child PIDs, restart counts, ports, serial, and recent logs.
 
 ```sh
 cd dmx-bridge
-pnpm dev:mx
+pnpm dev:mx:supervised
 ```
 
 This starts:
 
 - Ableton Link clock watcher: `pnpm dev:clock:link`
 - OSC-to-DMX bridge watcher: `pnpm dev:bridge:open-ftdi`
+- Clocked HSI/Mode 6 sequencer watcher: `pnpm dev:seq:hsi:clocked`
 - OSC bridge listener: `127.0.0.1:9000`
 - Link clock OSC output: `127.0.0.1:9101`
 - FTDI serial: `B0011U7V`
+- Live runtime config: `dmx-bridge/config.mx.json`
 
-Also start the tablet-facing UI and websocket bridge:
+The legacy concurrently command remains available if the supervisor itself is being debugged:
 
 ```sh
-cd osc-server
-npm start
-
-cd ..
-yarn start --host 0.0.0.0
+cd dmx-bridge
+pnpm dev:mx
 ```
-
-This starts:
-
-- OSC websocket bridge for the tablet UI: `http://localhost:8081`
-- Angular tablet/control UI: `http://localhost:4200`
 
 For safe development without DMX hardware output:
 
 ```sh
 cd dmx-bridge
-pnpm dev:mx:dry
+pnpm dev:mx:supervised:dry
 ```
 
 If starting the stack from an agent as a detached process, write logs to a file so failures are visible:
 
 ```sh
 cd dmx-bridge
-nohup pnpm dev:mx > /tmp/dmx-dev-mx.log 2>&1 &
-tail -f /tmp/dmx-dev-mx.log
+mkdir -p logs
+nohup pnpm dev:mx:supervised > logs/dmx-dev-mx.log 2>&1 &
+tail -f logs/dmx-dev-mx.log
 ```
 
 Useful verification commands:
 
 ```sh
-ps -ax -o pid,ppid,command | grep -E 'dev:mx|concurrently|tsx.*(index|link-clock)|open-dmx-ftdi|src/index\.ts|link-clock-to-osc\.ts' | grep -v grep
+ps -ax -o pid,ppid,command | grep -E 'mx-supervisor|dev:mx|concurrently|tsx.*(index|link-clock|clocked-hsi)|open-dmx-ftdi|src/index\.ts|link-clock-to-osc\.ts|clocked-hsi-sequencer\.ts' | grep -v grep
 lsof -nP -iUDP:9000 2>/dev/null
 lsof -nP -iTCP:8081 -sTCP:LISTEN 2>/dev/null
 lsof -nP -iTCP:4200 -sTCP:LISTEN 2>/dev/null
-tail -80 /tmp/dmx-dev-mx.log
+tail -80 logs/dmx-dev-mx.log
 ```
 
 Healthy bridge log lines include:
@@ -96,7 +91,7 @@ Healthy bridge log lines include:
 
 ### Sequencer/light test
 
-With `pnpm dev:mx` running, start the clocked HSI sequencer for fixture 3 at DMX address `015`:
+With `pnpm dev:mx:supervised` running, the clocked HSI sequencer for fixture 3 at DMX address `015` is already supervised. For manual sequencer-only testing:
 
 ```sh
 cd dmx-bridge
@@ -125,6 +120,7 @@ kill <pnpm-dev-mx-pid> <concurrently-pid> <tsx-pid> <node-runtime-pid> <open-dmx
 
 ```sh
 cd dmx-bridge
+pnpm mx:supervisor:check
 pnpm typecheck
 pnpm build
 ```

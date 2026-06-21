@@ -39,11 +39,49 @@ pnpm typecheck
 
 The CLI scripts are authored in TypeScript and run from `dist/`; package scripts build automatically before starting.
 
+## Supervised MX runtime
+
+For day-to-day live MX/DMX work, use the supervisor. It keeps the modular clock, bridge, and sequencer processes separate, but starts them from one command, labels their output, reports PIDs/restart counts, restarts unexpected exits, and owns shutdown on `q`, `SIGINT`, or `SIGTERM`.
+
+```sh
+pnpm dev:mx:supervised
+```
+
+Runtime settings that used to live only in package script positional arguments are now in `config.mx.json`, including:
+
+- Ableton Link clock OSC output: `127.0.0.1:9101`
+- OSC-to-DMX bridge: `127.0.0.1:9000`, `open-dmx-ftdi`, serial `B0011U7V`, 30 FPS
+- HSI fixture 3 at DMX address `015`, fixed-blue diagnostic sequence with all steps available for kick-envelope learning
+- Mode 6 fixtures at bases `1,8`, active on steps `1,2`
+- Safety caps for bridge FPS and HSI/Mode 6 intensity
+
+Supervisor terminal commands:
+
+| Key | Action |
+|---|---|
+| `s` | Print stack status: child status, PID, restart count, uptime, and last log line |
+| `h` | Print help |
+| `q` | Cleanly stop all children |
+
+For simulator-friendly validation without Ableton Link or DMX hardware output:
+
+```sh
+pnpm dev:mx:supervised:dry
+```
+
+Validate the live and dry supervisor configs without starting child processes:
+
+```sh
+pnpm mx:supervisor:check
+```
+
+The previous `pnpm dev:mx` and `pnpm dev:mx:dry` commands remain available as backwards-compatible concurrently-based workflows.
+
 ## Development watch workflow
 
-For day-to-day MX/DMX work, use the watch scripts instead of manually rebuilding after every edit. They run the TypeScript sources directly and restart when files change.
+For lower-level debugging, the individual watch scripts still run the TypeScript sources directly and restart when files change.
 
-Run the full live stack with Ableton Link clock output and the FTDI DMX bridge:
+Run the legacy full live stack with Ableton Link clock output and the FTDI DMX bridge:
 
 ```sh
 pnpm dev:mx
@@ -184,7 +222,23 @@ In Link mode, the clock process behaves as a follower: it enables Link and play-
 
 By default, the sequencer respects Link transport. When Ableton sends `play=off`, the sequencer holds the current light state and does not advance steps. When Ableton starts playback again, the sequencer waits for Link step 1 / the downbeat before sending its first DMX step, so the light pattern starts on beat 1. For latency or phase testing independent of transport, append `--ignore-play` to the sequencer command.
 
-The clocked HSI sequencer keeps the last step of each 4-step bar white, so beat 4 resolves to white before the next downbeat.
+The sequencer can also learn a persistent kick-envelope component from OSC. `/1` is forwarded by the bridge to `/kick`; the sequencer still uses that value as live brightness scaling, and `--kick-memory-rate` additionally blends the last loop's sampled kick values into the stored step intensities on each downbeat:
+
+```sh
+pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --kick-memory-rate 0.18
+```
+
+`--kick-memory-rate 0` disables learning. Higher values migrate faster to the current kick pattern; lower values retain more history. Quiet envelope values can learn true black.
+
+In memory mode, learned HSI steps start at black, Mode 6 intensity follows the learned step level, and a missing kick envelope is treated as silence after `--kick-silence-ms` milliseconds so a stale OSC value cannot hold the sequence on.
+
+The same loop-learning path can merge additional control streams into other light dimensions. `/L1` is forwarded to `/lfo/1`; with `--lfo-hue-amount 0.30`, the sequencer samples that normalized LFO per step and converges hue around the base color by up to 30% of the DMX hue wheel:
+
+```sh
+pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --kick-memory-rate 0.18 --lfo-address /lfo/1 --lfo-hue-amount 0.30 --lfo-hue-memory-rate 0.18
+```
+
+If `/L1` stops arriving, it returns to the neutral midpoint after `--lfo-silence-ms` milliseconds, so missing LFO data does not keep rotating the color.
 
 For testing without Ableton Link, use the internal fallback clock:
 
