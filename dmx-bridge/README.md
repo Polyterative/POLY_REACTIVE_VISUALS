@@ -245,6 +245,20 @@ In memory mode, learned HSI steps start at black, and Mode 6 intensity can eithe
 pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --kick-memory-rate 0.40 --kick-sample-mode average --percussion-address /percussion --percussion-silence-ms 0 --percussion-sample-mode average --percussion-accent-amount 0.25 --percussion-accent-decay 0.35 --intensity-source-switch-beats 4 --intensity-source-blend-rate 1.00 --intensity-normalize
 ```
 
+Additional LiveGrabber sources can now feed the energy and movement layer. `/9` is forwarded to `/source/bass`, where it adds low-end weight to the live energy score, contributes to learned step intensity, and can lift Mode 6 accent intensity. `/11` is forwarded to `/source/lead`, where it contributes to energy/density/brightness and adds loop-learned hue/saturation movement:
+
+```sh
+pnpm seq:hsi:clocked 127.0.0.1 9101 127.0.0.1 9000 15 8 0.10 200 47 --bass-address /source/bass --bass-intensity-amount 0.30 --lead-address /source/lead --lead-hue-amount 0.12 --lead-saturation-amount 0.12
+```
+
+Master split-spectrum followers can be sent as `/13`, `/14`, and `/15`. The bridge forwards them to `/master/low`, `/master/mid`, and `/master/high`; low reinforces pulse/weight, mid reinforces density/harmonic energy, and high reinforces brightness/lead-like live motion:
+
+```text
+/13 -> /master/low
+/14 -> /master/mid
+/15 -> /master/high
+```
+
 The sequencer also has a first parameter-lock prototype: `/5` loop energy rotates the hue of step 1 once per 8-step loop. Locks target the base parameter value plus an offset so they do not drift indefinitely. This is modeled as an array of per-step locks so more instrument-to-step mappings can be added later, similar to Elektron-style parameter locks:
 
 ```sh

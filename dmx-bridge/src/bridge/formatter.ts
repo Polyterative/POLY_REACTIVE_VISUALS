@@ -90,7 +90,7 @@ const NOISY_PATTERNS: readonly RegExp[] = [
   /^\/pt2c\/\d+\/rgb$/,
 ];
 
-const NOISY_EXACT: ReadonlySet<string> = new Set(['/dmx/setmany', '/1', '/5']);
+const NOISY_EXACT: ReadonlySet<string> = new Set(['/dmx/setmany', '/1', '/5', '/9', '/11', '/13', '/14', '/15']);
 
 export function shouldLogMessage(address: string) {
   if (NOISY_EXACT.has(address)) {

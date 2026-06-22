@@ -84,6 +84,11 @@ function phraseBeatsFor(energy: SequenceEnergy, phraseBeats: number[], random: (
   return preferred[Math.floor(random() * preferred.length)] ?? sorted[0] ?? 16;
 }
 
+function basePhraseBeats(phraseBeats: number[]) {
+  const sorted = [...phraseBeats].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? 16;
+}
+
 function shuffledStepNumbers(config: SequencerConfig, random: () => number) {
   const steps = Array.from({ length: config.stepCount }, (_, index) => index + 1);
   for (let index = steps.length - 1; index > 0; index -= 1) {
@@ -144,7 +149,7 @@ function baseSequence(config: SequencerConfig): SequenceDefinition {
   const steps = createStepsForSeed(config, config.seed);
   const sequence = {
     id: 'base-current',
-    phraseBeats: 16,
+    phraseBeats: basePhraseBeats(config.sequencePhraseBeats),
     hsi: {
       steps,
       baseHues: steps.map((step) => step.hue),

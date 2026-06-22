@@ -42,6 +42,23 @@ export interface RawSequencerConfig {
   percussionAccentAmount?: number;
   percussionAccentDecay?: number;
   percussionStepOneHueLockAmount?: number;
+  bassAddress?: string;
+  bassSilenceMs?: number;
+  bassSampleMode?: EnvelopeSampleMode;
+  bassEnergyWeight?: number;
+  bassIntensityAmount?: number;
+  bassMode6Amount?: number;
+  leadAddress?: string;
+  leadSilenceMs?: number;
+  leadSampleMode?: EnvelopeSampleMode;
+  leadEnergyWeight?: number;
+  leadHueAmount?: number;
+  leadSaturationAmount?: number;
+  leadMode6Amount?: number;
+  masterLowAddress?: string;
+  masterMidAddress?: string;
+  masterHighAddress?: string;
+  masterEnergyWeight?: number;
   parameterLockMemoryRate?: number;
   intensitySourceSwitchBeats?: number;
   intensitySourceBlendRate?: number;
@@ -59,6 +76,11 @@ export interface RawSequencerConfig {
   hsiBaseIntensityScale?: number;
   hsiLiveKickAmount?: number;
   hsiLivePercussionAmount?: number;
+  hsiLiveBassAmount?: number;
+  hsiLiveLeadAmount?: number;
+  hsiTensionIntensityAmount?: number;
+  hsiTensionHueAmount?: number;
+  hsiTensionSaturationAmount?: number;
   mode6Bases?: number[];
   mode6ActiveSteps?: number[];
   mode6Mode?: Mode6Mode;
@@ -163,6 +185,23 @@ export function applyDefaults(raw: RawSequencerConfig): SequencerConfig {
     percussionAccentAmount,
     percussionAccentDecay: raw.percussionAccentDecay ?? 0.55,
     percussionStepOneHueLockAmount: raw.percussionStepOneHueLockAmount ?? 0,
+    bassAddress: raw.bassAddress ?? '/source/bass',
+    bassSilenceMs: raw.bassSilenceMs ?? 0,
+    bassSampleMode: raw.bassSampleMode ?? 'average',
+    bassEnergyWeight: raw.bassEnergyWeight ?? 0.75,
+    bassIntensityAmount: raw.bassIntensityAmount ?? 0.30,
+    bassMode6Amount: raw.bassMode6Amount ?? 0.60,
+    leadAddress: raw.leadAddress ?? '/source/lead',
+    leadSilenceMs: raw.leadSilenceMs ?? 0,
+    leadSampleMode: raw.leadSampleMode ?? 'average',
+    leadEnergyWeight: raw.leadEnergyWeight ?? 0.55,
+    leadHueAmount: raw.leadHueAmount ?? 0.12,
+    leadSaturationAmount: raw.leadSaturationAmount ?? 0.12,
+    leadMode6Amount: raw.leadMode6Amount ?? 0.35,
+    masterLowAddress: raw.masterLowAddress ?? '/master/low',
+    masterMidAddress: raw.masterMidAddress ?? '/master/mid',
+    masterHighAddress: raw.masterHighAddress ?? '/master/high',
+    masterEnergyWeight: raw.masterEnergyWeight ?? 0.45,
     parameterLockMemoryRate: raw.parameterLockMemoryRate ?? kickMemoryRate,
     intensitySourceSwitchBeats: raw.intensitySourceSwitchBeats ?? 8,
     intensitySourceBlendRate: raw.intensitySourceBlendRate ?? 0.5,
@@ -180,6 +219,11 @@ export function applyDefaults(raw: RawSequencerConfig): SequencerConfig {
     hsiBaseIntensityScale: raw.hsiBaseIntensityScale ?? 1,
     hsiLiveKickAmount: raw.hsiLiveKickAmount ?? 0,
     hsiLivePercussionAmount: raw.hsiLivePercussionAmount ?? percussionAccentAmount,
+    hsiLiveBassAmount: raw.hsiLiveBassAmount ?? 0,
+    hsiLiveLeadAmount: raw.hsiLiveLeadAmount ?? 0,
+    hsiTensionIntensityAmount: raw.hsiTensionIntensityAmount ?? 0,
+    hsiTensionHueAmount: raw.hsiTensionHueAmount ?? 0,
+    hsiTensionSaturationAmount: raw.hsiTensionSaturationAmount ?? 0,
     mode6Bases: raw.mode6Bases ?? [],
     mode6ActiveStepNumbers: new Set(raw.mode6ActiveSteps ?? []),
     mode6Mode: resolveMode6Mode(raw),
@@ -217,6 +261,12 @@ export function validateRawSequencerConfig(raw: RawSequencerConfig): void {
   }
   if (raw.percussionSampleMode && !ENVELOPE_SAMPLE_MODES.includes(raw.percussionSampleMode)) {
     throw new Error(`percussionSampleMode must be one of: ${ENVELOPE_SAMPLE_MODES.join(', ')}`);
+  }
+  if (raw.bassSampleMode && !ENVELOPE_SAMPLE_MODES.includes(raw.bassSampleMode)) {
+    throw new Error(`bassSampleMode must be one of: ${ENVELOPE_SAMPLE_MODES.join(', ')}`);
+  }
+  if (raw.leadSampleMode && !ENVELOPE_SAMPLE_MODES.includes(raw.leadSampleMode)) {
+    throw new Error(`leadSampleMode must be one of: ${ENVELOPE_SAMPLE_MODES.join(', ')}`);
   }
 }
 

@@ -60,6 +60,23 @@ function rawConfigFromCli(argv: readonly string[]): RawSequencerConfig {
     percussionAccentAmount,
     percussionAccentDecay: reader.number('--percussion-accent-decay', 0.55),
     percussionStepOneHueLockAmount: reader.number('--percussion-step-one-hue-lock-amount', 0),
+    bassAddress: reader.string('--bass-address', '/source/bass'),
+    bassSilenceMs: reader.number('--bass-silence-ms', 0),
+    bassSampleMode: parseEnvelopeMode(reader, '--bass-sample-mode', 'average'),
+    bassEnergyWeight: reader.number('--bass-energy-weight', 0.75),
+    bassIntensityAmount: reader.number('--bass-intensity-amount', 0.30),
+    bassMode6Amount: reader.number('--bass-mode6-amount', 0.60),
+    leadAddress: reader.string('--lead-address', '/source/lead'),
+    leadSilenceMs: reader.number('--lead-silence-ms', 0),
+    leadSampleMode: parseEnvelopeMode(reader, '--lead-sample-mode', 'average'),
+    leadEnergyWeight: reader.number('--lead-energy-weight', 0.55),
+    leadHueAmount: reader.number('--lead-hue-amount', 0.12),
+    leadSaturationAmount: reader.number('--lead-saturation-amount', 0.12),
+    leadMode6Amount: reader.number('--lead-mode6-amount', 0.35),
+    masterLowAddress: reader.string('--master-low-address', '/master/low'),
+    masterMidAddress: reader.string('--master-mid-address', '/master/mid'),
+    masterHighAddress: reader.string('--master-high-address', '/master/high'),
+    masterEnergyWeight: reader.number('--master-energy-weight', 0.45),
     parameterLockMemoryRate: reader.number('--parameter-lock-memory-rate', kickMemoryRate),
     intensitySourceSwitchBeats: reader.number('--intensity-source-switch-beats', 8),
     intensitySourceBlendRate: reader.number('--intensity-source-blend-rate', 0.5),
@@ -77,6 +94,11 @@ function rawConfigFromCli(argv: readonly string[]): RawSequencerConfig {
     hsiBaseIntensityScale: reader.number('--hsi-base-intensity-scale', 1),
     hsiLiveKickAmount: reader.number('--hsi-live-kick-amount', 0),
     hsiLivePercussionAmount: reader.number('--hsi-live-percussion-amount', percussionAccentAmount),
+    hsiLiveBassAmount: reader.number('--hsi-live-bass-amount', 0),
+    hsiLiveLeadAmount: reader.number('--hsi-live-lead-amount', 0),
+    hsiTensionIntensityAmount: reader.number('--hsi-tension-intensity-amount', 0),
+    hsiTensionHueAmount: reader.number('--hsi-tension-hue-amount', 0),
+    hsiTensionSaturationAmount: reader.number('--hsi-tension-saturation-amount', 0),
     mode6Bases: parsePositiveIntegerList(reader.string('--mode6-bases', '')),
     mode6ActiveSteps: parsePositiveIntegerList(reader.string('--mode6-active-steps', '')),
     mode6Mode: parseMode6Mode(reader),
@@ -114,6 +136,16 @@ export function validateResolved(config: SequencerConfig): void {
   assertUnit(config.percussionAccentAmount, 'percussionAccentAmount');
   assertUnit(config.percussionAccentDecay, 'percussionAccentDecay');
   assertUnit(config.percussionStepOneHueLockAmount, 'percussionStepOneHueLockAmount');
+  assertNonNegative(config.bassSilenceMs, 'bassSilenceMs');
+  assertUnit(config.bassEnergyWeight, 'bassEnergyWeight');
+  assertUnit(config.bassIntensityAmount, 'bassIntensityAmount');
+  assertUnit(config.bassMode6Amount, 'bassMode6Amount');
+  assertNonNegative(config.leadSilenceMs, 'leadSilenceMs');
+  assertUnit(config.leadEnergyWeight, 'leadEnergyWeight');
+  assertUnit(config.leadHueAmount, 'leadHueAmount');
+  assertUnit(config.leadSaturationAmount, 'leadSaturationAmount');
+  assertUnit(config.leadMode6Amount, 'leadMode6Amount');
+  assertUnit(config.masterEnergyWeight, 'masterEnergyWeight');
   assertUnit(config.parameterLockMemoryRate, 'parameterLockMemoryRate');
   if (config.intensitySourceSwitchBeats <= 0) {
     throw new Error('intensitySourceSwitchBeats must be greater than 0');
@@ -131,6 +163,11 @@ export function validateResolved(config: SequencerConfig): void {
   assertUnit(config.hsiBaseIntensityScale, 'hsiBaseIntensityScale');
   assertUnit(config.hsiLiveKickAmount, 'hsiLiveKickAmount');
   assertUnit(config.hsiLivePercussionAmount, 'hsiLivePercussionAmount');
+  assertUnit(config.hsiLiveBassAmount, 'hsiLiveBassAmount');
+  assertUnit(config.hsiLiveLeadAmount, 'hsiLiveLeadAmount');
+  assertUnit(config.hsiTensionIntensityAmount, 'hsiTensionIntensityAmount');
+  assertUnit(config.hsiTensionHueAmount, 'hsiTensionHueAmount');
+  assertUnit(config.hsiTensionSaturationAmount, 'hsiTensionSaturationAmount');
   assertUnit(config.mode6Intensity, 'mode6Intensity');
   assertUnit(config.mode6MemoryRate, 'mode6MemoryRate');
   assertUnit(config.mode6FloorIntensity, 'mode6FloorIntensity');

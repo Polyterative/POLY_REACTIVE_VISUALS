@@ -11,6 +11,7 @@ export interface TransportTransition {
 }
 
 export class TransportGate {
+  private static readonly downbeatSyncWindowBeats = 0.15;
   private isPlayingState: boolean | null = null;
   private waitingForDownbeatState = true;
   private lastClockStepValue = -1;
@@ -36,15 +37,20 @@ export class TransportGate {
     return { isPlaying, wasPlaying };
   }
 
-  shouldHoldStep(isPlaying: boolean, clockStep: number): boolean {
+  shouldHoldStep(isPlaying: boolean, clockStep: number, beat?: number): boolean {
     if (!this.ignorePlayState && !isPlaying) {
       return true;
     }
     if (!Number.isInteger(clockStep) || clockStep === this.lastClockStepValue) {
       return true;
     }
-    if (!this.ignorePlayState && this.waitingForDownbeatState && clockStep !== 0) {
-      return true;
+    if (!this.ignorePlayState && this.waitingForDownbeatState) {
+      if (clockStep !== 0) {
+        return true;
+      }
+      if (Number.isFinite(beat) && !this.isNearDownbeat(beat as number)) {
+        return true;
+      }
     }
     return false;
   }
@@ -72,5 +78,10 @@ export class TransportGate {
       lastClockStep: this.lastClockStepValue,
       lastSequencePosition: this.lastSequencePositionValue,
     };
+  }
+
+  private isNearDownbeat(beat: number) {
+    const phase = ((beat % 4) + 4) % 4;
+    return phase <= TransportGate.downbeatSyncWindowBeats;
   }
 }

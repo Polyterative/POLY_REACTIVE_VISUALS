@@ -26,7 +26,7 @@ export class Mode6Renderer {
     private readonly steps: HsiStep[],
     private readonly mode6Memory: number[],
     private readonly random: () => number,
-    private readonly getLiveState: () => { kickEnvelope: number; percussionAccent: number; lfoValue: number },
+    private readonly getLiveState: () => { kickEnvelope: number; percussionAccent: number; bassEnvelope: number; leadEnvelope: number; lfoValue: number },
     private readonly getSequence?: () => SequenceDefinition | null,
   ) {}
 
@@ -104,12 +104,17 @@ export class Mode6Renderer {
       return this.blackoutLatched ? [] : this.blackoutValues();
     }
 
-    const { kickEnvelope, percussionAccent, lfoValue } = this.getLiveState();
+    const { kickEnvelope, percussionAccent, bassEnvelope, leadEnvelope, lfoValue } = this.getLiveState();
     const sequenceMode6 = this.getSequence?.()?.mode6;
     const mode6Intensity = sequenceMode6?.intensity ?? this.config.mode6Intensity;
     const mode6AccentAmount = sequenceMode6?.accentAmount ?? this.config.mode6AccentAmount;
     const learnedIntensity = this.config.mode6MemoryRate > 0 ? this.mode6Memory[step.index] : mode6Intensity;
-    const liveAccent = Math.max(kickEnvelope, percussionAccent) * mode6AccentAmount;
+    const liveAccent = Math.max(
+      kickEnvelope,
+      percussionAccent,
+      bassEnvelope * this.config.bassMode6Amount,
+      leadEnvelope * this.config.leadMode6Amount,
+    ) * mode6AccentAmount;
     const outputMode6Intensity = clampUnit(Math.max(this.config.mode6FloorIntensity, learnedIntensity) + (liveAccent * mode6Intensity));
     const lfoOffset = Math.round((lfoValue - 0.5) * 32);
     const mode6Hue = clampByte((step.hue + lfoOffset + 256) % 256);

@@ -26,12 +26,17 @@ export class ClockedHsiSequencer {
   private readonly parameterLocks: ReturnType<typeof createParameterLocks>;
   private readonly kick = new EnvelopeSignal();
   private readonly percussion = new EnvelopeSignal();
+  private readonly bass = new EnvelopeSignal();
+  private readonly lead = new EnvelopeSignal();
+  private readonly masterLow = new EnvelopeSignal();
+  private readonly masterMid = new EnvelopeSignal();
+  private readonly masterHigh = new EnvelopeSignal();
   private readonly lfo = new LfoSignal();
   private readonly mode6: Mode6Renderer;
   private readonly hsi: HsiRenderer;
   private readonly transport: TransportGate;
   private readonly loopMemory: LoopMemory;
-  private readonly liveEnergy = new LiveEnergyTracker();
+  private readonly liveEnergy: LiveEnergyTracker;
   private readonly sequenceBank: SequenceDefinition[];
   private readonly arranger: SequenceArranger | null;
   private server?: Server;
@@ -41,6 +46,11 @@ export class ClockedHsiSequencer {
 
   constructor(private readonly config: SequencerConfig) {
     this.dmxBus = new DmxBus(config.dmxHost, config.dmxPort);
+    this.liveEnergy = new LiveEnergyTracker({
+      bass: config.bassEnergyWeight,
+      lead: config.leadEnergyWeight,
+      master: config.masterEnergyWeight,
+    });
     this.sequenceBank = createSequenceBank(config);
     this.arranger = this.sequenceBank.length > 0
       ? new SequenceArranger(this.sequenceBank, config.seed, config.sequenceEnergyChangeBeats)
@@ -54,10 +64,13 @@ export class ClockedHsiSequencer {
       config,
       steps: this.steps,
       baseHues: this.baseHues,
+      baseSaturations: this.steps.map((step) => step.saturation),
       mode6Memory: this.mode6Memory,
       parameterLocks: this.parameterLocks,
       kick: this.kick,
       percussion: this.percussion,
+      bass: this.bass,
+      lead: this.lead,
       lfo: this.lfo,
     });
     this.mode6 = new Mode6Renderer(
@@ -68,6 +81,8 @@ export class ClockedHsiSequencer {
       () => ({
         kickEnvelope: this.kick.latest,
         percussionAccent: this.percussionAccent,
+        bassEnvelope: this.bass.latest,
+        leadEnvelope: this.lead.latest,
         lfoValue: this.lfo.value,
       }),
       () => this.activeSequence(),
@@ -117,9 +132,8 @@ export class ClockedHsiSequencer {
 
   private handleControlEvent(event: SequencerOscEvent) {
     if (event.type === 'envelope') {
-      const value = event.source === 'kick'
-        ? this.kick.record(event.value)
-        : this.percussion.record(event.value);
+      const signal = this.signalFor(event.source);
+      const value = signal.record(event.value);
       this.liveEnergy.recordEnvelope(event.source, value);
       if (event.source === 'percussion') {
         this.percussionAccent = Math.max(this.percussionAccent, value);
@@ -127,8 +141,16 @@ export class ClockedHsiSequencer {
       if (this.hsi.canApplyLiveEnvelope()) {
         if (event.source === 'kick') {
           this.hsi.recordKickEnvelope(value);
-        } else {
+        } else if (event.source === 'percussion') {
           this.hsi.recordPercussionEnvelope(value);
+        } else if (event.source === 'bass') {
+          this.hsi.recordBassEnvelope(value);
+        } else if (event.source === 'lead') {
+          this.hsi.recordLeadEnvelope(value);
+        } else if (event.source === 'masterLow') {
+          this.hsi.recordBassEnvelope(value * this.config.masterEnergyWeight);
+        } else if (event.source === 'masterHigh') {
+          this.hsi.recordLeadEnvelope(value * this.config.masterEnergyWeight);
         }
       }
       return;
@@ -146,17 +168,23 @@ export class ClockedHsiSequencer {
       await this.handleTransportChange(transition.isPlaying);
     }
 
-    if (this.transport.shouldHoldStep(event.isPlaying, event.clockStep)) {
+    const wasWaitingForDownbeat = this.transport.snapshot().waitingForDownbeat;
+    if (this.transport.shouldHoldStep(event.isPlaying, event.clockStep, event.beat)) {
       return;
     }
 
     const sequencePosition = event.clockStep % this.steps.length;
+    const clockPosition = { beat: event.beat, bar: event.bar };
+    if (wasWaitingForDownbeat && sequencePosition === 0) {
+      this.arranger?.resetPhrase(clockPosition);
+      console.log(`Clock synchronized on downbeat beat=${event.beat.toFixed(3)} bar=${event.bar}`);
+    }
     const liveEnergy = this.liveEnergy.sampleStep();
-    const countdown = this.arranger?.countdown({ beat: event.beat, bar: event.bar }, sequencePosition, this.steps.length);
+    const countdown = this.arranger?.countdown(clockPosition, sequencePosition, this.steps.length);
     const countdownText = countdown
       ? ` nextSteps=${countdown.stepsRemaining}/${countdown.phraseSteps} nextBeats=${countdown.beatsRemaining.toFixed(1)}`
       : '';
-    console.log(`Energy liveScore=${liveEnergy.score.toFixed(2)} target=${liveEnergy.targetEnergy} kick=${liveEnergy.kick.toFixed(2)} percussion=${liveEnergy.percussion.toFixed(2)} lfoMotion=${liveEnergy.lfoMotion.toFixed(2)}${countdownText}`);
+    console.log(`Energy liveScore=${liveEnergy.score.toFixed(2)} target=${liveEnergy.targetEnergy} kick=${liveEnergy.kick.toFixed(2)} percussion=${liveEnergy.percussion.toFixed(2)} bass=${liveEnergy.bass.toFixed(2)} lead=${liveEnergy.lead.toFixed(2)} masterLow=${liveEnergy.masterLow.toFixed(2)} masterMid=${liveEnergy.masterMid.toFixed(2)} masterHigh=${liveEnergy.masterHigh.toFixed(2)} pulse=${liveEnergy.pulse.toFixed(2)} density=${liveEnergy.density.toFixed(2)} harmonic=${liveEnergy.harmonic.toFixed(2)} brightness=${liveEnergy.brightness.toFixed(2)} momentum=${liveEnergy.momentum.toFixed(2)} lfoMotion=${liveEnergy.lfoMotion.toFixed(2)}${countdownText}`);
     this.maybeSwitchSequence(event, sequencePosition, liveEnergy);
     const isNewLoop = this.transport.isStartOfLoop(sequencePosition);
     if (isNewLoop) {
@@ -189,6 +217,28 @@ export class ClockedHsiSequencer {
     return this.arranger?.active ?? null;
   }
 
+  private signalFor(source: 'kick' | 'percussion' | 'bass' | 'lead' | 'masterLow' | 'masterMid' | 'masterHigh') {
+    if (source === 'kick') {
+      return this.kick;
+    }
+    if (source === 'percussion') {
+      return this.percussion;
+    }
+    if (source === 'bass') {
+      return this.bass;
+    }
+    if (source === 'lead') {
+      return this.lead;
+    }
+    if (source === 'masterLow') {
+      return this.masterLow;
+    }
+    if (source === 'masterMid') {
+      return this.masterMid;
+    }
+    return this.masterHigh;
+  }
+
   private maybeSwitchSequence(event: Extract<SequencerOscEvent, { type: 'clockStep' }>, sequencePosition: number, liveEnergy = this.liveEnergy.current) {
     const transition = this.arranger?.maybeSwitch({ beat: event.beat, bar: event.bar }, sequencePosition, liveEnergy);
     if (!transition) {
@@ -197,7 +247,7 @@ export class ClockedHsiSequencer {
 
     this.steps = transition.current.hsi.steps;
     this.baseHues = transition.current.hsi.baseHues;
-    this.loopMemory.setSequence(this.steps, this.baseHues, this.mode6Memory);
+    this.loopMemory.setSequence(this.steps, this.baseHues, this.steps.map((step) => step.saturation), this.mode6Memory);
     this.mode6.resetForSequence();
     const countdown = this.arranger?.countdown({ beat: event.beat, bar: event.bar }, sequencePosition, this.steps.length);
     const countdownText = countdown
@@ -323,11 +373,14 @@ export class ClockedHsiSequencer {
     console.log(`Kick sample mode=${this.config.kickSampleMode} stale timeout=${this.config.kickSilenceMs > 0 ? `${this.config.kickSilenceMs}ms` : 'disabled'}`);
     console.log(`Percussion envelope ${this.config.percussionAddress} sample mode=${this.config.percussionSampleMode} stale timeout=${this.config.percussionSilenceMs > 0 ? `${this.config.percussionSilenceMs}ms` : 'disabled'}`);
     console.log(`Percussion live accent amount=${this.config.percussionAccentAmount} decay=${this.config.percussionAccentDecay}`);
+    console.log(`Bass envelope ${this.config.bassAddress} sample mode=${this.config.bassSampleMode} stale timeout=${this.config.bassSilenceMs > 0 ? `${this.config.bassSilenceMs}ms` : 'disabled'} energyWeight=${this.config.bassEnergyWeight} intensityAmount=${this.config.bassIntensityAmount} mode6Amount=${this.config.bassMode6Amount}`);
+    console.log(`Lead envelope ${this.config.leadAddress} sample mode=${this.config.leadSampleMode} stale timeout=${this.config.leadSilenceMs > 0 ? `${this.config.leadSilenceMs}ms` : 'disabled'} energyWeight=${this.config.leadEnergyWeight} hueAmount=${this.config.leadHueAmount} saturationAmount=${this.config.leadSaturationAmount} mode6Amount=${this.config.leadMode6Amount}`);
+    console.log(`Master spectrum low=${this.config.masterLowAddress} mid=${this.config.masterMidAddress} high=${this.config.masterHighAddress} energyWeight=${this.config.masterEnergyWeight}`);
     console.log(`Parameter locks ${this.parameterLocks.length > 0 ? this.parameterLocks.map((lock) => `${lock.name} step=${lock.step} ${lock.parameter} amount=${lock.amount} rate=${lock.memoryRate}`).join('; ') : 'none'}`);
     console.log(`Intensity source switch every ${this.config.intensitySourceSwitchBeats} beats blendRate=${this.config.intensitySourceBlendRate} normalize=${this.config.intensityNormalize ? 'on' : 'off'}`);
     console.log(`LFO hue ${this.config.lfoHueAmount > 0 ? `enabled address=${this.config.lfoAddress} amount=${this.config.lfoHueAmount} memoryRate=${this.config.lfoHueMemoryRate}` : 'disabled'}`);
     console.log(`LFO stale timeout ${this.config.lfoSilenceMs > 0 ? `${this.config.lfoSilenceMs}ms` : 'disabled'}`);
-    console.log(`HSI renderer ${this.hsi.enabled ? `enabled fps=${this.config.hsiRenderFps} intensity attack/release=${this.config.hsiIntensityAttackMs}/${this.config.hsiIntensityReleaseMs}ms hue=${this.config.hsiHueSlewMs}ms sat=${this.config.hsiSaturationSlewMs}ms baseScale=${this.config.hsiBaseIntensityScale} live kick=${this.config.hsiLiveKickAmount} percussion=${this.config.hsiLivePercussionAmount} release=${this.config.hsiLiveAccentReleaseMs}ms` : 'disabled; HSI sends on clock steps'}`);
+    console.log(`HSI renderer ${this.hsi.enabled ? `enabled fps=${this.config.hsiRenderFps} intensity attack/release=${this.config.hsiIntensityAttackMs}/${this.config.hsiIntensityReleaseMs}ms hue=${this.config.hsiHueSlewMs}ms sat=${this.config.hsiSaturationSlewMs}ms baseScale=${this.config.hsiBaseIntensityScale} live kick=${this.config.hsiLiveKickAmount} percussion=${this.config.hsiLivePercussionAmount} bass=${this.config.hsiLiveBassAmount} lead=${this.config.hsiLiveLeadAmount} tension intensity=${this.config.hsiTensionIntensityAmount} hue=${this.config.hsiTensionHueAmount} sat=${this.config.hsiTensionSaturationAmount} release=${this.config.hsiLiveAccentReleaseMs}ms` : 'disabled; HSI sends on clock steps'}`);
     console.log(`Diagnostic mode ${this.config.diagnosticMode || 'off'}`);
     console.log(`Transport gate ${this.config.ignorePlayState ? 'disabled; advancing even while stopped' : 'enabled; holding while stopped'}`);
     console.log(`Color slew ${this.config.transitionFrames} frames every ${this.config.transitionIntervalMs}ms`);

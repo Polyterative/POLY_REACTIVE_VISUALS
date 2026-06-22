@@ -1,5 +1,5 @@
 import { clampUnit, lerp } from './math';
-import type { LiveEnergyState, SequenceEnergy } from './types';
+import type { EnvelopeSource, LiveEnergyState, SequenceEnergy } from './types';
 
 function energyForScore(score: number): SequenceEnergy {
   if (score < 0.18) {
@@ -15,12 +15,15 @@ function energyForScore(score: number): SequenceEnergy {
 }
 
 export class LiveEnergyTracker {
-  private kickPeak = 0;
-  private kickSum = 0;
-  private kickCount = 0;
-  private percussionPeak = 0;
-  private percussionSum = 0;
-  private percussionCount = 0;
+  private readonly envelopes: Record<EnvelopeSource, { peak: number; sum: number; count: number }> = {
+    kick: { peak: 0, sum: 0, count: 0 },
+    percussion: { peak: 0, sum: 0, count: 0 },
+    bass: { peak: 0, sum: 0, count: 0 },
+    lead: { peak: 0, sum: 0, count: 0 },
+    masterLow: { peak: 0, sum: 0, count: 0 },
+    masterMid: { peak: 0, sum: 0, count: 0 },
+    masterHigh: { peak: 0, sum: 0, count: 0 },
+  };
   private lastLfo: number | null = null;
   private lfoMotionSum = 0;
   private lfoMotionCount = 0;
@@ -29,21 +32,27 @@ export class LiveEnergyTracker {
     targetEnergy: 'low',
     kick: 0,
     percussion: 0,
+    bass: 0,
+    lead: 0,
+    masterLow: 0,
+    masterMid: 0,
+    masterHigh: 0,
+    pulse: 0,
+    density: 0,
+    harmonic: 0,
+    brightness: 0,
+    momentum: 0,
     lfoMotion: 0,
   };
 
-  recordEnvelope(source: 'kick' | 'percussion', value: number) {
-    const clamped = clampUnit(value);
-    if (source === 'kick') {
-      this.kickPeak = Math.max(this.kickPeak, clamped);
-      this.kickSum += clamped;
-      this.kickCount += 1;
-      return;
-    }
+  constructor(private readonly weights: { bass: number; lead: number; master: number } = { bass: 0.75, lead: 0.55, master: 0.45 }) {}
 
-    this.percussionPeak = Math.max(this.percussionPeak, clamped);
-    this.percussionSum += clamped;
-    this.percussionCount += 1;
+  recordEnvelope(source: EnvelopeSource, value: number) {
+    const clamped = clampUnit(value);
+    const envelope = this.envelopes[source];
+    envelope.peak = Math.max(envelope.peak, clamped);
+    envelope.sum += clamped;
+    envelope.count += 1;
   }
 
   recordLfo(value: number) {
@@ -56,29 +65,55 @@ export class LiveEnergyTracker {
   }
 
   sampleStep(): LiveEnergyState {
-    const kickAverage = this.kickCount > 0 ? this.kickSum / this.kickCount : 0;
-    const percussionAverage = this.percussionCount > 0 ? this.percussionSum / this.percussionCount : 0;
-    const kickDensity = clampUnit(this.kickCount / 2);
-    const percussionDensity = clampUnit(this.percussionCount / 3);
+    const kick = this.sampleEnvelope('kick', 2);
+    const percussion = this.sampleEnvelope('percussion', 3);
+    const bass = this.sampleEnvelope('bass', 2);
+    const lead = this.sampleEnvelope('lead', 3);
+    const masterLow = this.sampleEnvelope('masterLow', 2);
+    const masterMid = this.sampleEnvelope('masterMid', 2);
+    const masterHigh = this.sampleEnvelope('masterHigh', 2);
     const lfoMotion = this.lfoMotionCount > 0 ? this.lfoMotionSum / this.lfoMotionCount : 0;
+    const pulse = clampUnit((kick.value * 0.50) + (bass.value * this.weights.bass * 0.32) + (masterLow.value * this.weights.master * 0.18));
+    const density = clampUnit((percussion.value * 0.54) + (lead.density * this.weights.lead * 0.24) + (masterMid.value * this.weights.master * 0.22));
+    const harmonic = clampUnit((bass.value * this.weights.bass * 0.38) + (lead.value * this.weights.lead * 0.42) + (masterMid.value * this.weights.master * 0.20));
+    const brightness = clampUnit((percussion.value * 0.24) + (lead.value * this.weights.lead * 0.42) + (masterHigh.value * this.weights.master * 0.34));
 
     const instantScore = clampUnit(
-      (this.kickPeak * 0.24)
-      + (kickAverage * 0.12)
-      + (kickDensity * 0.14)
-      + (this.percussionPeak * 0.18)
-      + (percussionAverage * 0.1)
-      + (percussionDensity * 0.16)
-      + (lfoMotion * 0.06),
+      (kick.peak * 0.20)
+      + (kick.average * 0.09)
+      + (kick.density * 0.10)
+      + (percussion.peak * 0.15)
+      + (percussion.average * 0.08)
+      + (percussion.density * 0.12)
+      + (bass.peak * this.weights.bass * 0.12)
+      + (bass.average * this.weights.bass * 0.08)
+      + (lead.peak * this.weights.lead * 0.07)
+      + (lead.average * this.weights.lead * 0.05)
+      + (lead.density * this.weights.lead * 0.06)
+      + (masterLow.average * this.weights.master * 0.06)
+      + (masterMid.average * this.weights.master * 0.06)
+      + (masterHigh.average * this.weights.master * 0.06)
+      + (lfoMotion * 0.04),
     );
     const smoothing = instantScore >= this.state.score ? 0.34 : 0.12;
+    const previousScore = this.state.score;
     const score = lerp(this.state.score, instantScore, smoothing);
 
     this.state = {
       score,
       targetEnergy: energyForScore(score),
-      kick: Math.max(this.kickPeak, kickAverage),
-      percussion: Math.max(this.percussionPeak, percussionAverage),
+      kick: kick.value,
+      percussion: percussion.value,
+      bass: bass.value,
+      lead: lead.value,
+      masterLow: masterLow.value,
+      masterMid: masterMid.value,
+      masterHigh: masterHigh.value,
+      pulse,
+      density,
+      harmonic,
+      brightness,
+      momentum: score - previousScore,
       lfoMotion,
     };
     this.resetStep();
@@ -90,13 +125,24 @@ export class LiveEnergyTracker {
   }
 
   private resetStep() {
-    this.kickPeak = 0;
-    this.kickSum = 0;
-    this.kickCount = 0;
-    this.percussionPeak = 0;
-    this.percussionSum = 0;
-    this.percussionCount = 0;
+    for (const envelope of Object.values(this.envelopes)) {
+      envelope.peak = 0;
+      envelope.sum = 0;
+      envelope.count = 0;
+    }
     this.lfoMotionSum = 0;
     this.lfoMotionCount = 0;
+  }
+
+  private sampleEnvelope(source: EnvelopeSource, densityDivisor: number) {
+    const envelope = this.envelopes[source];
+    const average = envelope.count > 0 ? envelope.sum / envelope.count : 0;
+    const density = clampUnit(envelope.count / densityDivisor);
+    return {
+      peak: envelope.peak,
+      average,
+      density,
+      value: Math.max(envelope.peak, average),
+    };
   }
 }

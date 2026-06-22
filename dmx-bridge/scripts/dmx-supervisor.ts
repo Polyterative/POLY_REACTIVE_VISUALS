@@ -27,15 +27,37 @@ class Supervisor {
   private restartQueued = false;
   private readonly dashboardEnabled = process.stdout.isTTY && process.env.DMX_SUPERVISOR_TUI !== '0';
   private dashboardTimer?: NodeJS.Timeout;
+  private dashboardRenderTimer?: NodeJS.Timeout;
+  private dashboardInitialized = false;
+  private lastDashboardRows: string[] = [];
+  private lastDashboardWidth = 0;
+  private lastDashboardHeight = 0;
+  private lastDashboardRenderMs = 0;
+  private readonly dashboardMinRenderMs = 100;
   private readonly recentEvents: string[] = [];
   private activeSequence = '-';
   private sequenceEnergy = '-';
   private sequencePhrase = '-';
   private sequenceRating = '-';
+  private sequenceRatingValue = 0;
   private nextChange = '-';
+  private nextStepsRemaining?: number;
+  private nextStepsTotal?: number;
+  private nextBeats = '-';
   private liveScore = '0.00';
+  private liveScoreValue = 0;
   private targetEnergy = '-';
   private liveDrivers = 'kick=0.00 percussion=0.00 lfoMotion=0.00';
+  private liveDriverValues = {
+    kick: 0,
+    percussion: 0,
+    bass: 0,
+    lead: 0,
+    masterLow: 0,
+    masterMid: 0,
+    masterHigh: 0,
+    lfoMotion: 0,
+  };
 
   constructor(root: string, configPath: string, config: SupervisorConfig, variantName: string, variant: DMXVariantConfig) {
     this.root = root;
@@ -62,8 +84,8 @@ class Supervisor {
     }
 
     if (this.dashboardEnabled) {
-      this.dashboardTimer = setInterval(() => this.renderDashboard(), 250);
-      this.renderDashboard();
+      this.dashboardTimer = setInterval(() => this.requestDashboardRender(), 1000);
+      this.requestDashboardRender(true);
     }
     if (this.statusIntervalMs > 0) {
       this.statusTimer = setInterval(() => this.printStatus(), this.statusIntervalMs);
@@ -148,7 +170,7 @@ class Supervisor {
       this.updateDashboardState(child, trimmedLine);
       if (child.quietPatterns.some((pattern) => pattern.test(trimmedLine))) {
         if (this.dashboardEnabled) {
-          this.renderDashboard();
+          this.requestDashboardRender();
         }
         continue;
       }
@@ -157,7 +179,7 @@ class Supervisor {
         if (this.isDashboardEvent(child, trimmedLine, isError)) {
           this.logEvent(output, isError);
         } else {
-          this.renderDashboard();
+          this.requestDashboardRender();
         }
       } else if (isError) {
         console.error(output);
@@ -218,7 +240,7 @@ class Supervisor {
 
   private printStatus() {
     if (this.dashboardEnabled) {
-      this.renderDashboard();
+      this.requestDashboardRender(true);
       return;
     }
     console.log('[supervisor] status');
@@ -236,6 +258,11 @@ class Supervisor {
   private setupSignals() {
     process.on('SIGINT', () => this.shutdown('SIGINT'));
     process.on('SIGTERM', () => this.shutdown('SIGTERM'));
+    process.on('exit', () => {
+      if (this.dashboardEnabled) {
+        this.showCursor();
+      }
+    });
   }
 
   private setupInput() {
@@ -443,6 +470,14 @@ class Supervisor {
     if (this.dashboardTimer) {
       clearInterval(this.dashboardTimer);
     }
+    if (this.dashboardRenderTimer) {
+      clearTimeout(this.dashboardRenderTimer);
+      this.dashboardRenderTimer = undefined;
+    }
+    if (this.dashboardEnabled) {
+      this.showCursor();
+      process.stdout.write('\n');
+    }
     if (this.watchDebounceTimer) {
       clearTimeout(this.watchDebounceTimer);
       this.watchDebounceTimer = undefined;
@@ -464,7 +499,13 @@ class Supervisor {
     }
 
     setTimeout(() => {
-      this.printStatus();
+      if (this.dashboardEnabled) {
+        this.renderDashboard();
+        this.showCursor();
+        process.stdout.write('\n');
+      } else {
+        this.printStatus();
+      }
       process.exit(0);
     }, this.shutdownGraceMs + 250);
   }
@@ -523,7 +564,7 @@ class Supervisor {
     this.recentEvents.push(timestamped);
     this.recentEvents.splice(0, Math.max(0, this.recentEvents.length - 8));
     if (this.dashboardEnabled) {
-      this.renderDashboard();
+      this.requestDashboardRender();
       return;
     }
     if (isError) {
@@ -538,11 +579,30 @@ class Supervisor {
       return;
     }
 
+    if (/^Clock transport stop/.test(line)) {
+      this.nextChange = 'transport stopped';
+      this.clearCountdown();
+      return;
+    }
+
+    if (/^Clock transport play/.test(line)) {
+      this.nextChange = 'waiting for downbeat';
+      this.clearCountdown();
+      return;
+    }
+
+    if (/^Clock synchronized on downbeat/.test(line)) {
+      this.nextChange = 'synced';
+      this.clearCountdown();
+      return;
+    }
+
     const bankMatch = /^Sequence bank enabled .* active=(\S+) sequenceEnergy=(\S+) sequenceRating=(\S+) phrase=(\S+)/.exec(line);
     if (bankMatch) {
       this.activeSequence = bankMatch[1] ?? '-';
       this.sequenceEnergy = bankMatch[2] ?? '-';
       this.sequenceRating = bankMatch[3] ?? '-';
+      this.setSequenceRating(this.sequenceRating);
       this.sequencePhrase = bankMatch[4] ?? '-';
       return;
     }
@@ -552,30 +612,94 @@ class Supervisor {
       this.activeSequence = transitionMatch[2] ?? '-';
       this.sequenceEnergy = transitionMatch[3] ?? '-';
       this.sequenceRating = transitionMatch[4] ?? '-';
+      this.setSequenceRating(this.sequenceRating);
       this.liveScore = transitionMatch[5] ?? this.liveScore;
+      this.setLiveScore(this.liveScore);
       this.targetEnergy = transitionMatch[6] ?? this.targetEnergy;
       this.sequencePhrase = transitionMatch[7] ?? '-';
       this.nextChange = transitionMatch[8] && transitionMatch[9]
         ? `${transitionMatch[8]} steps / ${transitionMatch[9]} beats`
         : this.nextChange;
+      this.updateCountdown(transitionMatch[8], transitionMatch[9]);
       return;
     }
 
-    const energyMatch = /^Energy liveScore=(\S+) target=(\S+) kick=(\S+) percussion=(\S+) lfoMotion=(\S+)(?: nextSteps=(\S+) nextBeats=(\S+))?/.exec(line);
-    if (energyMatch) {
-      this.liveScore = energyMatch[1] ?? this.liveScore;
-      this.targetEnergy = energyMatch[2] ?? this.targetEnergy;
-      this.liveDrivers = `kick=${energyMatch[3]} percussion=${energyMatch[4]} lfoMotion=${energyMatch[5]}`;
-      this.nextChange = energyMatch[6] && energyMatch[7]
-        ? `${energyMatch[6]} steps / ${energyMatch[7]} beats`
+    if (line.startsWith('Energy ')) {
+      const values = this.keyValueFields(line);
+      this.liveScore = values.liveScore ?? this.liveScore;
+      this.setLiveScore(this.liveScore);
+      this.targetEnergy = values.target ?? this.targetEnergy;
+      this.liveDrivers = [
+        `kick=${values.kick ?? '0.00'}`,
+        `percussion=${values.percussion ?? '0.00'}`,
+        `bass=${values.bass ?? '0.00'}`,
+        `lead=${values.lead ?? '0.00'}`,
+        `low=${values.masterLow ?? '0.00'}`,
+        `mid=${values.masterMid ?? '0.00'}`,
+        `high=${values.masterHigh ?? '0.00'}`,
+        `lfo=${values.lfoMotion ?? '0.00'}`,
+      ].join(' ');
+      this.liveDriverValues = {
+        kick: this.toUnitNumber(values.kick),
+        percussion: this.toUnitNumber(values.percussion),
+        bass: this.toUnitNumber(values.bass),
+        lead: this.toUnitNumber(values.lead),
+        masterLow: this.toUnitNumber(values.masterLow),
+        masterMid: this.toUnitNumber(values.masterMid),
+        masterHigh: this.toUnitNumber(values.masterHigh),
+        lfoMotion: this.toUnitNumber(values.lfoMotion),
+      };
+      this.nextChange = values.nextSteps && values.nextBeats
+        ? `${values.nextSteps} steps / ${values.nextBeats} beats`
         : this.nextChange;
+      this.updateCountdown(values.nextSteps, values.nextBeats);
     }
+  }
+
+  private keyValueFields(line: string) {
+    const fields: Record<string, string> = {};
+    for (const field of line.split(/\s+/).slice(1)) {
+      const separator = field.indexOf('=');
+      if (separator <= 0) {
+        continue;
+      }
+      fields[field.slice(0, separator)] = field.slice(separator + 1);
+    }
+    return fields;
+  }
+
+  private setLiveScore(score: string) {
+    this.liveScoreValue = this.toUnitNumber(score);
+  }
+
+  private setSequenceRating(rating: string) {
+    this.sequenceRating = rating;
+    this.sequenceRatingValue = this.toUnitNumber(rating);
+  }
+
+  private updateCountdown(rawSteps?: string, rawBeats?: string) {
+    if (!rawSteps || !rawBeats) {
+      return;
+    }
+    const match = /^(\d+)\/(\d+)$/.exec(rawSteps);
+    if (!match) {
+      return;
+    }
+    this.nextStepsRemaining = Number(match[1]);
+    this.nextStepsTotal = Number(match[2]);
+    this.nextBeats = rawBeats;
+  }
+
+  private clearCountdown() {
+    this.nextStepsRemaining = undefined;
+    this.nextStepsTotal = undefined;
+    this.nextBeats = '-';
   }
 
   private isDashboardEvent(child: ManagedChild, line: string, isError: boolean) {
     return isError
       || child.name === 'sequencer' && (/^Sequence /.test(line) || /^Energy /.test(line))
-      || /OSC listening|DMX universe|Open DMX|transport=|Clock transport|ERROR/.test(line);
+      || /OSC listening|DMX universe|Open DMX|transport=|Clock transport|Clock synchronized|ERROR/.test(line);
   }
 
   private renderDashboard() {
@@ -583,36 +707,203 @@ class Supervisor {
       return;
     }
 
-    const rows = [
-      `DMX supervisor ${this.variantName}  ${new Date().toLocaleTimeString()}`,
-      `Bridge  ${this.variant.bridge.oscHost}:${this.variant.bridge.oscPort}  driver=${this.variant.bridge.driver.padEnd(13)} serial=${this.variant.bridge.serial ?? 'n/a'}`,
-      `Clock   ${this.variant.clock.mode.padEnd(8)} ${this.variant.clock.host}:${this.variant.clock.port} bpm=${String(this.variant.clock.bpm).padEnd(5)} steps=${this.variant.clock.steps}`,
-      `Seq     ${this.variant.sequencer.listenHost}:${this.variant.sequencer.listenPort} -> ${this.variant.sequencer.dmxHost}:${this.variant.sequencer.dmxPort} base=${this.variant.sequencer.base}`,
-      '',
-      'CHILD      STATUS       PID      RESTARTS  UPTIME   LAST',
-      ...CHILD_NAMES.map((name) => this.childStatusRow(name)),
-      '',
-      `LIVE      score=${this.liveScore} target=${this.targetEnergy} ${this.liveDrivers}`,
-      `SEQUENCE  active=${this.activeSequence} rating=${this.sequenceRating} energy=${this.sequenceEnergy} phrase=${this.sequencePhrase} nextChange=${this.nextChange}`,
-      '',
-      'RECENT',
-      ...this.recentEvents.slice(-6).map((event) => `  ${event}`),
-      '',
-      'Commands: s refresh | h help | q quit',
-    ];
-
-    const width = Math.max(100, process.stdout.columns || 120);
-    process.stdout.write(`\x1b[2J\x1b[H${rows.map((row) => row.slice(0, width)).join('\n')}`);
+    const width = Math.max(4, process.stdout.columns || 100);
+    const height = Math.max(6, process.stdout.rows || 30);
+    const rows = this.dashboardRows(width, height);
+    this.paintDashboard(rows, width);
   }
 
   private childStatusRow(name: string) {
     const child = this.children.find((candidate) => candidate.name === name);
     if (!child) {
-      return `${name.padEnd(10)} ${'missing'.padEnd(12)}`;
+      return `${name.padEnd(9)} ${'MIS'.padEnd(4)} ${'-'.padEnd(7)} ${'-'.padStart(2)} ${'-'.padEnd(5)} missing`;
     }
     const uptime = child.startedAt && child.pid ? `${Math.floor((Date.now() - child.startedAt) / 1000)}s` : '-';
     const last = child.lastLines.at(-1) ?? '-';
-    return `${child.name.padEnd(10)} ${child.status.padEnd(12)} ${String(child.pid ?? '-').padEnd(8)} ${String(child.restarts).padEnd(9)} ${uptime.padEnd(8)} ${last}`;
+    return `${child.name.padEnd(9)} ${this.statusBadge(child.status).padEnd(4)} ${String(child.pid ?? '-').padEnd(7)} ${String(child.restarts).padStart(2)} ${uptime.padEnd(5)} ${last}`;
+  }
+
+  private requestDashboardRender(force = false) {
+    if (!this.dashboardEnabled) {
+      return;
+    }
+
+    if (force) {
+      if (this.dashboardRenderTimer) {
+        clearTimeout(this.dashboardRenderTimer);
+        this.dashboardRenderTimer = undefined;
+      }
+      this.renderDashboard();
+      return;
+    }
+
+    if (this.dashboardRenderTimer) {
+      return;
+    }
+
+    const elapsedMs = Date.now() - this.lastDashboardRenderMs;
+    const delayMs = Math.max(0, this.dashboardMinRenderMs - elapsedMs);
+    this.dashboardRenderTimer = setTimeout(() => {
+      this.dashboardRenderTimer = undefined;
+      this.renderDashboard();
+    }, delayMs);
+  }
+
+  private dashboardRows(width: number, height: number) {
+    const compact = width < 72;
+    const innerWidth = Math.max(4, width - 4);
+    const barWidth = Math.max(6, Math.min(compact ? 10 : 18, width - 28));
+    const nextRatio = this.nextStepsRemaining !== undefined && this.nextStepsTotal
+      ? this.clamp01(this.nextStepsRemaining / this.nextStepsTotal)
+      : 0;
+    const nextLabel = this.nextStepsRemaining !== undefined && this.nextStepsTotal
+      ? `${this.nextStepsRemaining}/${this.nextStepsTotal} steps (${this.nextBeats} beats)`
+      : this.nextChange;
+
+    const header = compact
+      ? [
+          `DMX ${this.variantName} ${new Date().toLocaleTimeString()}`,
+          `OSC ${this.variant.bridge.oscPort} ${this.variant.bridge.driver} ${this.variant.bridge.serial ?? 'n/a'}`,
+          `CLK ${this.variant.clock.mode} ${this.variant.clock.bpm}bpm  SEQ base=${this.variant.sequencer.base}`,
+        ]
+      : [
+          `DMX supervisor ${this.variantName}  ${new Date().toLocaleTimeString()}  ${this.stopping ? 'stopping' : 'running'}`,
+          `Bridge ${this.variant.bridge.oscHost}:${this.variant.bridge.oscPort}  driver=${this.variant.bridge.driver}  serial=${this.variant.bridge.serial ?? 'n/a'}`,
+          `Clock  ${this.variant.clock.mode} -> ${this.variant.clock.host}:${this.variant.clock.port}  bpm=${this.variant.clock.bpm} steps=${this.variant.clock.steps}`,
+          `Seq    ${this.variant.sequencer.listenHost}:${this.variant.sequencer.listenPort} -> ${this.variant.sequencer.dmxHost}:${this.variant.sequencer.dmxPort}  base=${this.variant.sequencer.base}`,
+        ];
+
+    const childRows = [
+      compact ? 'NAME      ST   PID      R  UP' : 'NAME      ST   PID      R  UP    LAST',
+      ...CHILD_NAMES.map((name) => this.childStatusRow(name)),
+    ];
+
+    const liveRows = compact
+      ? [
+          `score ${this.liveScore} ${this.bar(this.liveScoreValue, barWidth)} ${this.targetEnergy}`,
+          `k ${this.liveDriverValues.kick.toFixed(2)} p ${this.liveDriverValues.percussion.toFixed(2)} b ${this.liveDriverValues.bass.toFixed(2)} l ${this.liveDriverValues.lead.toFixed(2)}`,
+          `m ${this.liveDriverValues.masterLow.toFixed(2)}/${this.liveDriverValues.masterMid.toFixed(2)}/${this.liveDriverValues.masterHigh.toFixed(2)} lfo ${this.liveDriverValues.lfoMotion.toFixed(2)}`,
+        ]
+      : [
+          `score  ${this.liveScore.padStart(4)} ${this.bar(this.liveScoreValue, barWidth)} target=${this.targetEnergy}`,
+          `kick   ${this.liveDriverValues.kick.toFixed(2)} ${this.bar(this.liveDriverValues.kick, barWidth)}  percussion ${this.liveDriverValues.percussion.toFixed(2)} ${this.bar(this.liveDriverValues.percussion, barWidth)}`,
+          `bass   ${this.liveDriverValues.bass.toFixed(2)} ${this.bar(this.liveDriverValues.bass, barWidth)}  lead ${this.liveDriverValues.lead.toFixed(2)} ${this.bar(this.liveDriverValues.lead, barWidth)}`,
+          `master ${this.liveDriverValues.masterLow.toFixed(2)}/${this.liveDriverValues.masterMid.toFixed(2)}/${this.liveDriverValues.masterHigh.toFixed(2)}  lfo ${this.liveDriverValues.lfoMotion.toFixed(2)} ${this.bar(this.liveDriverValues.lfoMotion, barWidth)}`,
+        ];
+
+    const sequenceRows = compact
+      ? [
+          `active ${this.activeSequence} ${this.sequenceEnergy}`,
+          `rating ${this.sequenceRating} ${this.bar(this.sequenceRatingValue, barWidth)}`,
+          `next ${nextLabel} ${this.bar(nextRatio, barWidth)}`,
+        ]
+      : [
+          `active ${this.activeSequence}  energy=${this.sequenceEnergy}  phrase=${this.sequencePhrase}`,
+          `rating ${this.sequenceRating.padStart(4)} ${this.bar(this.sequenceRatingValue, barWidth)}`,
+          `next   ${nextLabel} ${this.bar(nextRatio, barWidth)}`,
+        ];
+
+    const baseRows = [
+      ...this.framedSection('DMX', header, width),
+      ...this.framedSection('CHILDREN', childRows, width),
+      ...this.framedSection('LIVE', liveRows, width),
+      ...this.framedSection('SEQUENCE', sequenceRows, width),
+    ];
+    const remainingRows = Math.max(2, height - baseRows.length - 3);
+    const recentRows = this.recentEvents.slice(-remainingRows).map((event) => ` ${event}`);
+
+    return [
+      ...baseRows,
+      ...this.framedSection('RECENT', recentRows.length > 0 ? recentRows : ['-'], width),
+      this.fit('Commands: s refresh | h help | q quit', width),
+    ].slice(0, height);
+  }
+
+  private framedSection(title: string, body: string[], width: number) {
+    const safeWidth = Math.max(4, width);
+    const innerWidth = Math.max(0, safeWidth - 4);
+    const safeTitle = ` ${title} `;
+    const top = `+${safeTitle}${'-'.repeat(Math.max(0, safeWidth - safeTitle.length - 2))}+`;
+    const bottom = `+${'-'.repeat(Math.max(0, safeWidth - 2))}+`;
+    return [
+      this.fit(top, safeWidth),
+      ...body.map((line) => `| ${this.fit(line, innerWidth)} |`),
+      this.fit(bottom, safeWidth),
+    ];
+  }
+
+  private paintDashboard(rows: string[], width: number) {
+    const normalizedRows = rows.map((row) => this.fit(row, width));
+    const shouldReset = !this.dashboardInitialized || this.lastDashboardWidth !== width || this.lastDashboardHeight !== normalizedRows.length;
+    const writes: string[] = [];
+
+    if (shouldReset) {
+      writes.push('\x1b[?25l\x1b[2J');
+      this.dashboardInitialized = true;
+    } else {
+      writes.push('\x1b[?25l');
+    }
+
+    for (let index = 0; index < Math.max(normalizedRows.length, this.lastDashboardRows.length); index += 1) {
+      const row = normalizedRows[index] ?? '';
+      if (shouldReset || row !== (this.lastDashboardRows[index] ?? '')) {
+        writes.push(`\x1b[${index + 1};1H\x1b[2K${row}`);
+      }
+    }
+
+    if (writes.length > 1) {
+      process.stdout.write(writes.join(''));
+    }
+    this.lastDashboardRows = normalizedRows;
+    this.lastDashboardWidth = width;
+    this.lastDashboardHeight = normalizedRows.length;
+    this.lastDashboardRenderMs = Date.now();
+  }
+
+  private statusBadge(status: string) {
+    switch (status) {
+      case 'running':
+        return 'RUN';
+      case 'starting':
+        return 'STA';
+      case 'stopping':
+        return 'STP';
+      case 'restarting':
+        return 'RST';
+      case 'exited':
+        return 'EXT';
+      default:
+        return '---';
+    }
+  }
+
+  private bar(value: number, width: number) {
+    const safeWidth = Math.max(1, width);
+    const filled = Math.round(this.clamp01(value) * safeWidth);
+    return `[${'█'.repeat(filled)}${'░'.repeat(safeWidth - filled)}]`;
+  }
+
+  private fit(value: string, width: number) {
+    if (width <= 0) {
+      return '';
+    }
+    if (value.length > width) {
+      return width > 1 ? `${value.slice(0, width - 1)}…` : value.slice(0, width);
+    }
+    return value.padEnd(width);
+  }
+
+  private toUnitNumber(value?: string) {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? this.clamp01(numeric) : 0;
+  }
+
+  private clamp01(value: number) {
+    return Math.max(0, Math.min(1, value));
+  }
+
+  private showCursor() {
+    process.stdout.write('\x1b[?25h');
   }
 
   private resetFileWatchers() {

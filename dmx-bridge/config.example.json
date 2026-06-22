@@ -121,6 +121,46 @@
         "address": "/percussion"
       }
     },
+    "/9": {
+      "type": "forward",
+      "target": {
+        "host": "127.0.0.1",
+        "port": 9101,
+        "address": "/source/bass"
+      }
+    },
+    "/11": {
+      "type": "forward",
+      "target": {
+        "host": "127.0.0.1",
+        "port": 9101,
+        "address": "/source/lead"
+      }
+    },
+    "/13": {
+      "type": "forward",
+      "target": {
+        "host": "127.0.0.1",
+        "port": 9101,
+        "address": "/master/low"
+      }
+    },
+    "/14": {
+      "type": "forward",
+      "target": {
+        "host": "127.0.0.1",
+        "port": 9101,
+        "address": "/master/mid"
+      }
+    },
+    "/15": {
+      "type": "forward",
+      "target": {
+        "host": "127.0.0.1",
+        "port": 9101,
+        "address": "/master/high"
+      }
+    },
     "/L1": {
       "type": "forward",
       "target": {

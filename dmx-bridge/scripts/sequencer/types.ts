@@ -1,6 +1,7 @@
 export type EnvelopeSampleMode = 'peak' | 'latest' | 'average';
 export type Mode6Mode = 'live' | 'forceBlack' | 'simpleFirstHalf';
 export type SequenceEnergy = 'low' | 'medium' | 'high' | 'peak';
+export type EnvelopeSource = 'kick' | 'percussion' | 'bass' | 'lead' | 'masterLow' | 'masterMid' | 'masterHigh';
 
 export interface HsiStep {
   index: number;
@@ -41,6 +42,16 @@ export interface LiveEnergyState {
   targetEnergy: SequenceEnergy;
   kick: number;
   percussion: number;
+  bass: number;
+  lead: number;
+  masterLow: number;
+  masterMid: number;
+  masterHigh: number;
+  pulse: number;
+  density: number;
+  harmonic: number;
+  brightness: number;
+  momentum: number;
   lfoMotion: number;
 }
 
@@ -84,6 +95,23 @@ export interface SequencerConfig {
   percussionAccentAmount: number;
   percussionAccentDecay: number;
   percussionStepOneHueLockAmount: number;
+  bassAddress: string;
+  bassSilenceMs: number;
+  bassSampleMode: EnvelopeSampleMode;
+  bassEnergyWeight: number;
+  bassIntensityAmount: number;
+  bassMode6Amount: number;
+  leadAddress: string;
+  leadSilenceMs: number;
+  leadSampleMode: EnvelopeSampleMode;
+  leadEnergyWeight: number;
+  leadHueAmount: number;
+  leadSaturationAmount: number;
+  leadMode6Amount: number;
+  masterLowAddress: string;
+  masterMidAddress: string;
+  masterHighAddress: string;
+  masterEnergyWeight: number;
   parameterLockMemoryRate: number;
   intensitySourceSwitchBeats: number;
   intensitySourceBlendRate: number;
@@ -101,6 +129,11 @@ export interface SequencerConfig {
   hsiBaseIntensityScale: number;
   hsiLiveKickAmount: number;
   hsiLivePercussionAmount: number;
+  hsiLiveBassAmount: number;
+  hsiLiveLeadAmount: number;
+  hsiTensionIntensityAmount: number;
+  hsiTensionHueAmount: number;
+  hsiTensionSaturationAmount: number;
   mode6Bases: number[];
   mode6ActiveStepNumbers: Set<number>;
   mode6Mode: Mode6Mode;

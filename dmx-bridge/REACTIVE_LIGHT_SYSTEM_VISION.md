@@ -17,9 +17,13 @@ When the music changes, the light sequence should not jump. It should gradually 
 - `/1` carries the kick envelope follower.
 - The kick envelope is sampled per step.
 - `/5` carries a combined hats/percussion envelope group.
+- `/9` carries bass envelope energy.
+- `/11` carries lead envelope energy.
 - Fast envelope sources use peak-hold between clock steps so short hits are not missed.
 - On each new loop, sampled source values are blended into learned step intensity.
 - The active intensity source can switch over musical time, beginning with a fast 4-beat kick/percussion alternation for a clearly visible prototype.
+- Bass adds low-end weight to learned intensity and the live energy score.
+- Lead adds loop-learned hue/saturation movement and contributes to brightness/density.
 - If an envelope disappears, the learned brightness fades out over loops instead of snapping black.
 - `/L1` carries an 8-beat sinusoidal LFO.
 - The LFO is sampled per step and blended into hue movement.

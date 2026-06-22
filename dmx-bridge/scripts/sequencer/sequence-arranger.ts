@@ -39,6 +39,11 @@ export class SequenceArranger {
     };
   }
 
+  resetPhrase(position: ClockPosition) {
+    this.phraseStartBar = position.bar;
+    this.lastPhraseIndex = 0;
+  }
+
   maybeSwitch(position: ClockPosition, sequencePosition: number, liveEnergy: LiveEnergyState) {
     if (sequencePosition !== 0) {
       return null;

@@ -19,6 +19,10 @@ function hsiOnlyValuesFor(config: SequencerConfig, step: HsiStep): DmxPatch {
   return dmxBlock(config.base, [toDMXIntensity(step.intensity), step.hue, step.saturation]);
 }
 
+function signedClamp(value: number) {
+  return Math.max(-1, Math.min(1, value));
+}
+
 export class HsiRenderer {
   private renderTimer: NodeJS.Timeout | null = null;
   private activeStep: HsiStep | null = null;
@@ -27,6 +31,8 @@ export class HsiRenderer {
   private lastPacket = '';
   private liveKickEnvelope = 0;
   private livePercussionEnvelope = 0;
+  private liveBassEnvelope = 0;
+  private liveLeadEnvelope = 0;
 
   constructor(
     private readonly config: SequencerConfig,
@@ -56,6 +62,14 @@ export class HsiRenderer {
     this.livePercussionEnvelope = Math.max(this.livePercussionEnvelope, value);
   }
 
+  recordBassEnvelope(value: number) {
+    this.liveBassEnvelope = Math.max(this.liveBassEnvelope, value);
+  }
+
+  recordLeadEnvelope(value: number) {
+    this.liveLeadEnvelope = Math.max(this.liveLeadEnvelope, value);
+  }
+
   setActiveStep(step: HsiStep) {
     this.activeStep = step;
     if (this.enabled) {
@@ -82,6 +96,8 @@ export class HsiRenderer {
   blackout() {
     this.liveKickEnvelope = 0;
     this.livePercussionEnvelope = 0;
+    this.liveBassEnvelope = 0;
+    this.liveLeadEnvelope = 0;
     this.renderedStep = {
       index: this.activeStep?.index ?? 0,
       intensity: 0,
@@ -99,13 +115,36 @@ export class HsiRenderer {
     const memoryIntensity = (this.config.kickMemoryRate > 0 ? step.intensity : step.intensity * this.getKickEnvelope()) * baseIntensityScale;
     const liveKickIntensity = this.liveKickEnvelope * liveKickAmount * this.config.stepIntensity;
     const livePercussionIntensity = this.livePercussionEnvelope * livePercussionAmount * this.config.stepIntensity;
-    const outputIntensity = Math.min(this.config.stepIntensity, clampUnit(memoryIntensity + liveKickIntensity + livePercussionIntensity));
+    const liveBassIntensity = this.liveBassEnvelope * this.config.hsiLiveBassAmount * this.config.stepIntensity;
+    const liveLeadIntensity = this.liveLeadEnvelope * this.config.hsiLiveLeadAmount * this.config.stepIntensity;
+    const lowVsLead = signedClamp(this.liveBassEnvelope - this.liveLeadEnvelope);
+    const sharpVsPulse = signedClamp((this.livePercussionEnvelope + this.liveLeadEnvelope) - (this.liveKickEnvelope + this.liveBassEnvelope));
+    const tension = clampUnit((Math.abs(lowVsLead) * 0.6) + (Math.abs(sharpVsPulse) * 0.4));
+    const intensityTug = tension * this.config.hsiTensionIntensityAmount * this.config.stepIntensity;
+    const shadowPull = Math.max(0, lowVsLead) * this.config.hsiTensionIntensityAmount * this.config.stepIntensity * 0.35;
+    const outputIntensity = Math.min(
+      this.config.stepIntensity,
+      clampUnit(memoryIntensity + liveKickIntensity + livePercussionIntensity + liveBassIntensity + liveLeadIntensity + intensityTug - shadowPull),
+    );
+    const hueTug = signedClamp(
+      (this.liveLeadEnvelope * 0.85)
+      + (this.livePercussionEnvelope * 0.35)
+      - (this.liveBassEnvelope * 0.70)
+      - (this.liveKickEnvelope * 0.15),
+    );
+    const saturationTug = signedClamp(
+      (this.liveLeadEnvelope * 0.55)
+      + (this.livePercussionEnvelope * 0.30)
+      - (this.liveBassEnvelope * 0.25),
+    );
+    const liveHue = (step.hue + (hueTug * this.config.hsiTensionHueAmount * 255) + 256) % 256;
+    const liveSaturation = clampByte(step.saturation + (saturationTug * this.config.hsiTensionSaturationAmount * 255));
 
     return {
       index: step.index,
       intensity: outputIntensity,
-      hue: step.hue,
-      saturation: step.saturation,
+      hue: liveHue,
+      saturation: liveSaturation,
     };
   }
 
@@ -113,6 +152,8 @@ export class HsiRenderer {
     const amount = smoothingAmount(deltaMs, this.config.hsiLiveAccentReleaseMs);
     this.liveKickEnvelope = lerp(this.liveKickEnvelope, 0, amount);
     this.livePercussionEnvelope = lerp(this.livePercussionEnvelope, 0, amount);
+    this.liveBassEnvelope = lerp(this.liveBassEnvelope, 0, amount);
+    this.liveLeadEnvelope = lerp(this.liveLeadEnvelope, 0, amount);
   }
 
   private renderFrame() {
