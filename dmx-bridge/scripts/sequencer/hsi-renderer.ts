@@ -24,20 +24,15 @@ function signedClamp(value: number) {
 }
 
 function hueWithMasterSpectrumBias(hue: number, liveEnergy: LiveEnergyState) {
-  const total = liveEnergy.masterLow + liveEnergy.masterMid + liveEnergy.masterHigh;
-  if (total <= 0.03) {
+  if (liveEnergy.masterFocus <= 0 || Math.abs(liveEnergy.masterTilt) <= 0.04) {
     return hue;
   }
 
-  const lowHighBias = (liveEnergy.masterHigh - liveEnergy.masterLow) / total;
-  const shapeAmount = liveEnergy.masterShape === 'lowpass' || liveEnergy.masterShape === 'highpass' ? 0.06 : 0;
-  const amount = Math.min(0.30, (Math.abs(lowHighBias) * 0.22) + shapeAmount);
-  if (amount <= 0) {
-    return hue;
-  }
-
-  const targetHue = lowHighBias < 0 ? 170 : 24;
-  return interpolateHue(hue, targetHue, amount);
+  const targetHue = liveEnergy.masterTilt < 0 ? 170 : 24;
+  const amount = liveEnergy.masterTilt < 0
+    ? Math.min(0.82, 0.20 + (liveEnergy.masterFocus * 0.62))
+    : Math.min(0.62, 0.12 + (liveEnergy.masterFocus * 0.50));
+  return clampByte(lerp(hue, targetHue, amount));
 }
 
 export class HsiRenderer {
@@ -50,6 +45,7 @@ export class HsiRenderer {
   private livePercussionEnvelope = 0;
   private liveBassEnvelope = 0;
   private liveLeadEnvelope = 0;
+  private liveAtmospheresEnvelope = 0;
   private negativeSpaceDebt = 0;
 
   constructor(
@@ -89,6 +85,10 @@ export class HsiRenderer {
     this.liveLeadEnvelope = Math.max(this.liveLeadEnvelope, value);
   }
 
+  recordAtmospheresEnvelope(value: number) {
+    this.liveAtmospheresEnvelope = clampUnit(value);
+  }
+
   setActiveStep(step: HsiStep) {
     this.activeStep = step;
     if (this.enabled) {
@@ -117,6 +117,7 @@ export class HsiRenderer {
     this.livePercussionEnvelope = 0;
     this.liveBassEnvelope = 0;
     this.liveLeadEnvelope = 0;
+    this.liveAtmospheresEnvelope = 0;
     this.negativeSpaceDebt = 0;
     this.renderedStep = {
       index: this.activeStep?.index ?? 0,
@@ -196,6 +197,19 @@ export class HsiRenderer {
     return intensity * Math.max(0.06, 1 - (dip * 0.92));
   }
 
+  private applyAtmospheresPressure(intensity: number, now: number) {
+    if (this.config.hsiAtmospheresJitterAmount <= 0 || this.liveAtmospheresEnvelope <= 0) {
+      return intensity;
+    }
+
+    const pressure = this.liveAtmospheresEnvelope;
+    const bucket = Math.floor(now / 90);
+    const noise = Math.sin((bucket * 12.9898) + (pressure * 78.233)) * 43758.5453;
+    const steppedJitter = ((noise - Math.floor(noise)) * 2) - 1;
+    const amount = pressure * this.config.hsiAtmospheresJitterAmount * this.config.stepIntensity;
+    return clampUnit(intensity + (steppedJitter * amount));
+  }
+
   private decayLiveEnvelopes(deltaMs: number) {
     const amount = smoothingAmount(deltaMs, this.config.hsiLiveAccentReleaseMs);
     this.liveKickEnvelope = lerp(this.liveKickEnvelope, 0, amount);
@@ -217,7 +231,10 @@ export class HsiRenderer {
     const target = this.targetFor(this.activeStep, deltaMs, now);
     if (!this.renderedStep) {
       this.renderedStep = target;
-      this.sendRenderedStep(this.renderedStep);
+      this.sendRenderedStep({
+        ...this.renderedStep,
+        intensity: this.applyAtmospheresPressure(this.renderedStep.intensity, now),
+      });
       this.decayLiveEnvelopes(deltaMs);
       return;
     }
@@ -231,7 +248,10 @@ export class HsiRenderer {
       hue: interpolateHue(this.renderedStep.hue, target.hue, smoothingAmount(deltaMs, this.config.hsiHueSlewMs)),
       saturation: clampByte(lerp(this.renderedStep.saturation, target.saturation, smoothingAmount(deltaMs, this.config.hsiSaturationSlewMs))),
     };
-    this.sendRenderedStep(this.renderedStep);
+    this.sendRenderedStep({
+      ...this.renderedStep,
+      intensity: this.applyAtmospheresPressure(this.renderedStep.intensity, now),
+    });
     this.decayLiveEnvelopes(deltaMs);
   }
 

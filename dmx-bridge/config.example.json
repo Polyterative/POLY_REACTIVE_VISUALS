@@ -137,6 +137,14 @@
         "address": "/source/lead"
       }
     },
+    "/12": {
+      "type": "forward",
+      "target": {
+        "host": "127.0.0.1",
+        "port": 9101,
+        "address": "/source/atmospheres"
+      }
+    },
     "/13": {
       "type": "forward",
       "target": {

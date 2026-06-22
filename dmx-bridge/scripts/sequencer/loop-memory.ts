@@ -17,6 +17,7 @@ export interface LoopMemoryInputs {
   percussion: EnvelopeSignal;
   bass: EnvelopeSignal;
   lead: EnvelopeSignal;
+  atmospheres: EnvelopeSignal;
   lfo: LfoSignal;
 }
 
@@ -34,6 +35,7 @@ export class LoopMemory {
   private readonly percussion: EnvelopeSignal;
   private readonly bass: EnvelopeSignal;
   private readonly lead: EnvelopeSignal;
+  private readonly atmospheres: EnvelopeSignal;
   private readonly lfo: LfoSignal;
   private readonly parameterLocks: ParameterLock[];
 
@@ -41,6 +43,7 @@ export class LoopMemory {
   readonly percussionLoopSamples: number[];
   readonly bassLoopSamples: number[];
   readonly leadLoopSamples: number[];
+  readonly atmospheresLoopSamples: number[];
   readonly lfoLoopSamples: number[];
 
   private intensitySourceBlend = 0;
@@ -56,12 +59,14 @@ export class LoopMemory {
     this.percussion = inputs.percussion;
     this.bass = inputs.bass;
     this.lead = inputs.lead;
+    this.atmospheres = inputs.atmospheres;
     this.lfo = inputs.lfo;
     this.parameterLocks = inputs.parameterLocks;
     this.kickLoopSamples = new Array<number>(this.steps.length).fill(0);
     this.percussionLoopSamples = new Array<number>(this.steps.length).fill(0);
     this.bassLoopSamples = new Array<number>(this.steps.length).fill(0);
     this.leadLoopSamples = new Array<number>(this.steps.length).fill(0);
+    this.atmospheresLoopSamples = new Array<number>(this.steps.length).fill(0);
     this.lfoLoopSamples = new Array<number>(this.steps.length).fill(0.5);
     this.logger = logger;
   }
@@ -81,6 +86,7 @@ export class LoopMemory {
     this.percussionLoopSamples[sequencePosition] = this.percussion.sampleAndReset(this.config.percussionSampleMode, this.config.percussionSilenceMs);
     this.bassLoopSamples[sequencePosition] = this.bass.sampleAndReset(this.config.bassSampleMode, this.config.bassSilenceMs);
     this.leadLoopSamples[sequencePosition] = this.lead.sampleAndReset(this.config.leadSampleMode, this.config.leadSilenceMs);
+    this.atmospheresLoopSamples[sequencePosition] = this.atmospheres.sampleAndReset(this.config.atmospheresSampleMode, this.config.atmospheresSilenceMs);
     this.lfoLoopSamples[sequencePosition] = this.lfo.sample(this.config.lfoSilenceMs);
   }
 

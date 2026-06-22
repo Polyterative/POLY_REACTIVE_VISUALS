@@ -28,6 +28,7 @@ export class ClockedHsiSequencer {
   private readonly percussion = new EnvelopeSignal();
   private readonly bass = new EnvelopeSignal();
   private readonly lead = new EnvelopeSignal();
+  private readonly atmospheres = new EnvelopeSignal();
   private readonly masterLow = new EnvelopeSignal();
   private readonly masterMid = new EnvelopeSignal();
   private readonly masterHigh = new EnvelopeSignal();
@@ -71,6 +72,7 @@ export class ClockedHsiSequencer {
       percussion: this.percussion,
       bass: this.bass,
       lead: this.lead,
+      atmospheres: this.atmospheres,
       lfo: this.lfo,
     });
     this.mode6 = new Mode6Renderer(
@@ -148,6 +150,8 @@ export class ClockedHsiSequencer {
           this.hsi.recordBassEnvelope(value);
         } else if (event.source === 'lead') {
           this.hsi.recordLeadEnvelope(value);
+        } else if (event.source === 'atmospheres') {
+          this.hsi.recordAtmospheresEnvelope(value);
         } else if (event.source === 'masterLow') {
           this.hsi.recordBassEnvelope(value * this.config.masterEnergyWeight);
         } else if (event.source === 'masterHigh') {
@@ -185,7 +189,7 @@ export class ClockedHsiSequencer {
     const countdownText = countdown
       ? ` nextSteps=${countdown.stepsRemaining}/${countdown.phraseSteps} nextBeats=${countdown.beatsRemaining.toFixed(1)}`
       : '';
-    console.log(`Energy liveScore=${liveEnergy.score.toFixed(2)} target=${liveEnergy.targetEnergy} kick=${liveEnergy.kick.toFixed(2)} percussion=${liveEnergy.percussion.toFixed(2)} bass=${liveEnergy.bass.toFixed(2)} lead=${liveEnergy.lead.toFixed(2)} masterLow=${liveEnergy.masterLow.toFixed(2)} masterMid=${liveEnergy.masterMid.toFixed(2)} masterHigh=${liveEnergy.masterHigh.toFixed(2)} masterShape=${liveEnergy.masterShape} masterBrightness=${liveEnergy.masterBrightness.toFixed(2)} masterDamping=${liveEnergy.masterDamping.toFixed(2)} pulse=${liveEnergy.pulse.toFixed(2)} density=${liveEnergy.density.toFixed(2)} harmonic=${liveEnergy.harmonic.toFixed(2)} brightness=${liveEnergy.brightness.toFixed(2)} momentum=${liveEnergy.momentum.toFixed(2)} lfoMotion=${liveEnergy.lfoMotion.toFixed(2)}${countdownText}`);
+    console.log(`Energy liveScore=${liveEnergy.score.toFixed(2)} target=${liveEnergy.targetEnergy} kick=${liveEnergy.kick.toFixed(2)} percussion=${liveEnergy.percussion.toFixed(2)} bass=${liveEnergy.bass.toFixed(2)} lead=${liveEnergy.lead.toFixed(2)} atmospheres=${liveEnergy.atmospheres.toFixed(2)} masterLow=${liveEnergy.masterLow.toFixed(2)} masterMid=${liveEnergy.masterMid.toFixed(2)} masterHigh=${liveEnergy.masterHigh.toFixed(2)} masterShape=${liveEnergy.masterShape} masterBrightness=${liveEnergy.masterBrightness.toFixed(2)} masterDamping=${liveEnergy.masterDamping.toFixed(2)} masterTilt=${liveEnergy.masterTilt.toFixed(2)} masterFocus=${liveEnergy.masterFocus.toFixed(2)} pulse=${liveEnergy.pulse.toFixed(2)} density=${liveEnergy.density.toFixed(2)} harmonic=${liveEnergy.harmonic.toFixed(2)} brightness=${liveEnergy.brightness.toFixed(2)} momentum=${liveEnergy.momentum.toFixed(2)} lfoMotion=${liveEnergy.lfoMotion.toFixed(2)}${countdownText}`);
     this.maybeSwitchSequence(event, sequencePosition, liveEnergy);
     const isNewLoop = this.transport.isStartOfLoop(sequencePosition);
     if (isNewLoop) {
@@ -218,7 +222,7 @@ export class ClockedHsiSequencer {
     return this.arranger?.active ?? null;
   }
 
-  private signalFor(source: 'kick' | 'percussion' | 'bass' | 'lead' | 'masterLow' | 'masterMid' | 'masterHigh') {
+  private signalFor(source: 'kick' | 'percussion' | 'bass' | 'lead' | 'atmospheres' | 'masterLow' | 'masterMid' | 'masterHigh') {
     if (source === 'kick') {
       return this.kick;
     }
@@ -230,6 +234,9 @@ export class ClockedHsiSequencer {
     }
     if (source === 'lead') {
       return this.lead;
+    }
+    if (source === 'atmospheres') {
+      return this.atmospheres;
     }
     if (source === 'masterLow') {
       return this.masterLow;
@@ -376,6 +383,7 @@ export class ClockedHsiSequencer {
     console.log(`Percussion live accent amount=${this.config.percussionAccentAmount} decay=${this.config.percussionAccentDecay}`);
     console.log(`Bass envelope ${this.config.bassAddress} sample mode=${this.config.bassSampleMode} stale timeout=${this.config.bassSilenceMs > 0 ? `${this.config.bassSilenceMs}ms` : 'disabled'} energyWeight=${this.config.bassEnergyWeight} intensityAmount=${this.config.bassIntensityAmount} mode6Amount=${this.config.bassMode6Amount}`);
     console.log(`Lead envelope ${this.config.leadAddress} sample mode=${this.config.leadSampleMode} stale timeout=${this.config.leadSilenceMs > 0 ? `${this.config.leadSilenceMs}ms` : 'disabled'} energyWeight=${this.config.leadEnergyWeight} hueAmount=${this.config.leadHueAmount} saturationAmount=${this.config.leadSaturationAmount} mode6Amount=${this.config.leadMode6Amount}`);
+    console.log(`Atmospheres envelope ${this.config.atmospheresAddress} sample mode=${this.config.atmospheresSampleMode} stale timeout=${this.config.atmospheresSilenceMs > 0 ? `${this.config.atmospheresSilenceMs}ms` : 'disabled'} HSI jitter=${this.config.hsiAtmospheresJitterAmount}`);
     console.log(`Master spectrum low=${this.config.masterLowAddress} mid=${this.config.masterMidAddress} high=${this.config.masterHighAddress} energyWeight=${this.config.masterEnergyWeight}`);
     console.log(`Parameter locks ${this.parameterLocks.length > 0 ? this.parameterLocks.map((lock) => `${lock.name} step=${lock.step} ${lock.parameter} amount=${lock.amount} rate=${lock.memoryRate}`).join('; ') : 'none'}`);
     console.log(`Intensity source switch every ${this.config.intensitySourceSwitchBeats} beats blendRate=${this.config.intensitySourceBlendRate} normalize=${this.config.intensityNormalize ? 'on' : 'off'}`);

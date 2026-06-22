@@ -1,7 +1,7 @@
 export type EnvelopeSampleMode = 'peak' | 'latest' | 'average';
 export type Mode6Mode = 'live' | 'forceBlack' | 'simpleFirstHalf';
 export type SequenceEnergy = 'low' | 'medium' | 'high' | 'peak';
-export type EnvelopeSource = 'kick' | 'percussion' | 'bass' | 'lead' | 'masterLow' | 'masterMid' | 'masterHigh';
+export type EnvelopeSource = 'kick' | 'percussion' | 'bass' | 'lead' | 'atmospheres' | 'masterLow' | 'masterMid' | 'masterHigh';
 export type MasterSpectrumShape = 'balanced' | 'lowpass' | 'bandpass' | 'highpass';
 
 export interface HsiStep {
@@ -45,12 +45,15 @@ export interface LiveEnergyState {
   percussion: number;
   bass: number;
   lead: number;
+  atmospheres: number;
   masterLow: number;
   masterMid: number;
   masterHigh: number;
   masterShape: MasterSpectrumShape;
   masterBrightness: number;
   masterDamping: number;
+  masterTilt: number;
+  masterFocus: number;
   pulse: number;
   density: number;
   harmonic: number;
@@ -112,6 +115,10 @@ export interface SequencerConfig {
   leadHueAmount: number;
   leadSaturationAmount: number;
   leadMode6Amount: number;
+  atmospheresAddress: string;
+  atmospheresSilenceMs: number;
+  atmospheresSampleMode: EnvelopeSampleMode;
+  hsiAtmospheresJitterAmount: number;
   masterLowAddress: string;
   masterMidAddress: string;
   masterHighAddress: string;

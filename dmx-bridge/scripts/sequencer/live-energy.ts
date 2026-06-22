@@ -21,29 +21,42 @@ function analyzeMasterSpectrum(low: number, mid: number, high: number) {
       shape: 'balanced' as MasterSpectrumShape,
       brightness: 1,
       damping: 1,
+      tilt: 0,
+      focus: 0,
     };
   }
 
   const lowShare = low / total;
   const midShare = mid / total;
   const highShare = high / total;
-  const shape: MasterSpectrumShape = lowShare >= 0.50 && highShare <= 0.22
+  const lowFocus = clampUnit(((lowShare - Math.max(midShare, highShare)) / 0.55) * 0.72 + ((0.22 - highShare) / 0.22) * 0.28);
+  const highFocus = clampUnit(((highShare - Math.max(lowShare, midShare)) / 0.50) * 0.72 + ((0.26 - lowShare) / 0.26) * 0.28);
+  const midFocus = clampUnit((midShare - Math.max(lowShare, highShare)) / 0.45);
+  const shape: MasterSpectrumShape = lowFocus >= 0.38
     ? 'lowpass'
-    : highShare >= 0.45 && lowShare <= 0.26
+    : highFocus >= 0.38
       ? 'highpass'
-      : midShare >= 0.48 && lowShare <= 0.38 && highShare <= 0.38
+      : midFocus >= 0.36
         ? 'bandpass'
         : 'balanced';
+  const focus = shape === 'lowpass'
+    ? lowFocus
+    : shape === 'highpass'
+      ? highFocus
+      : shape === 'bandpass'
+        ? midFocus
+        : 0;
+  const tilt = Math.max(-1, Math.min(1, highShare - lowShare));
   const brightness = clampUnit((highShare * 1.25) + (midShare * 0.42) - (lowShare * 0.24));
   const damping = shape === 'lowpass'
-    ? clampUnit(0.38 + (brightness * 0.52))
+    ? clampUnit(0.16 + ((1 - focus) * 0.36) + (brightness * 0.18))
     : shape === 'bandpass'
-      ? clampUnit(0.68 + (brightness * 0.20))
+      ? clampUnit(0.58 + ((1 - focus) * 0.18) + (brightness * 0.16))
       : shape === 'highpass'
-        ? clampUnit(0.78 + (brightness * 0.14))
+        ? clampUnit(0.74 + ((1 - focus) * 0.10) + (brightness * 0.10))
         : 1;
 
-  return { shape, brightness, damping };
+  return { shape, brightness, damping, tilt, focus };
 }
 
 export class LiveEnergyTracker {
@@ -52,6 +65,7 @@ export class LiveEnergyTracker {
     percussion: { peak: 0, sum: 0, count: 0 },
     bass: { peak: 0, sum: 0, count: 0 },
     lead: { peak: 0, sum: 0, count: 0 },
+    atmospheres: { peak: 0, sum: 0, count: 0 },
     masterLow: { peak: 0, sum: 0, count: 0 },
     masterMid: { peak: 0, sum: 0, count: 0 },
     masterHigh: { peak: 0, sum: 0, count: 0 },
@@ -66,12 +80,15 @@ export class LiveEnergyTracker {
     percussion: 0,
     bass: 0,
     lead: 0,
+    atmospheres: 0,
     masterLow: 0,
     masterMid: 0,
     masterHigh: 0,
     masterShape: 'balanced',
     masterBrightness: 1,
     masterDamping: 1,
+    masterTilt: 0,
+    masterFocus: 0,
     pulse: 0,
     density: 0,
     harmonic: 0,
@@ -104,6 +121,7 @@ export class LiveEnergyTracker {
     const percussion = this.sampleEnvelope('percussion', 3);
     const bass = this.sampleEnvelope('bass', 2);
     const lead = this.sampleEnvelope('lead', 3);
+    const atmospheres = this.sampleEnvelope('atmospheres', 4);
     const masterLow = this.sampleEnvelope('masterLow', 2);
     const masterMid = this.sampleEnvelope('masterMid', 2);
     const masterHigh = this.sampleEnvelope('masterHigh', 2);
@@ -111,7 +129,7 @@ export class LiveEnergyTracker {
     const lfoMotion = this.lfoMotionCount > 0 ? this.lfoMotionSum / this.lfoMotionCount : 0;
     const pulse = clampUnit(((kick.value * 0.50) + (bass.value * this.weights.bass * 0.32) + (masterLow.value * this.weights.master * 0.18)) * (0.75 + (spectrum.damping * 0.25)));
     const density = clampUnit(((percussion.value * 0.54) + (lead.density * this.weights.lead * 0.24) + (masterMid.value * this.weights.master * 0.22)) * spectrum.damping);
-    const harmonic = clampUnit((bass.value * this.weights.bass * 0.38) + (lead.value * this.weights.lead * 0.42 * spectrum.damping) + (masterMid.value * this.weights.master * 0.20));
+    const harmonic = clampUnit((bass.value * this.weights.bass * 0.36) + (lead.value * this.weights.lead * 0.38 * spectrum.damping) + (atmospheres.value * 0.08) + (masterMid.value * this.weights.master * 0.18));
     const brightness = clampUnit(((percussion.value * 0.24) + (lead.value * this.weights.lead * 0.42) + (masterHigh.value * this.weights.master * 0.34)) * spectrum.brightness);
 
     const rawScore = clampUnit(
@@ -143,12 +161,15 @@ export class LiveEnergyTracker {
       percussion: percussion.value,
       bass: bass.value,
       lead: lead.value,
+      atmospheres: atmospheres.value,
       masterLow: masterLow.value,
       masterMid: masterMid.value,
       masterHigh: masterHigh.value,
       masterShape: spectrum.shape,
       masterBrightness: spectrum.brightness,
       masterDamping: spectrum.damping,
+      masterTilt: spectrum.tilt,
+      masterFocus: spectrum.focus,
       pulse,
       density,
       harmonic,

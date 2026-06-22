@@ -50,11 +50,13 @@ class Supervisor {
   private liveDrivers = 'kick=0.00 percussion=0.00 lfoMotion=0.00';
   private masterShape = 'balanced';
   private masterDamping = '1.00';
+  private masterFocus = '0.00';
   private liveDriverValues = {
     kick: 0,
     percussion: 0,
     bass: 0,
     lead: 0,
+    atmospheres: 0,
     masterLow: 0,
     masterMid: 0,
     masterHigh: 0,
@@ -636,20 +638,24 @@ class Supervisor {
         `percussion=${values.percussion ?? '0.00'}`,
         `bass=${values.bass ?? '0.00'}`,
         `lead=${values.lead ?? '0.00'}`,
+        `atmos=${values.atmospheres ?? '0.00'}`,
         `low=${values.masterLow ?? '0.00'}`,
         `mid=${values.masterMid ?? '0.00'}`,
         `high=${values.masterHigh ?? '0.00'}`,
         `shape=${values.masterShape ?? 'balanced'}`,
         `damp=${values.masterDamping ?? '1.00'}`,
+        `focus=${values.masterFocus ?? '0.00'}`,
         `lfo=${values.lfoMotion ?? '0.00'}`,
       ].join(' ');
       this.masterShape = values.masterShape ?? this.masterShape;
       this.masterDamping = values.masterDamping ?? this.masterDamping;
+      this.masterFocus = values.masterFocus ?? this.masterFocus;
       this.liveDriverValues = {
         kick: this.toUnitNumber(values.kick),
         percussion: this.toUnitNumber(values.percussion),
         bass: this.toUnitNumber(values.bass),
         lead: this.toUnitNumber(values.lead),
+        atmospheres: this.toUnitNumber(values.atmospheres),
         masterLow: this.toUnitNumber(values.masterLow),
         masterMid: this.toUnitNumber(values.masterMid),
         masterHigh: this.toUnitNumber(values.masterHigh),
@@ -787,14 +793,14 @@ class Supervisor {
     const liveRows = compact
       ? [
           `score ${this.liveScore} ${this.bar(this.liveScoreValue, barWidth)} ${this.targetEnergy}`,
-          `k ${this.liveDriverValues.kick.toFixed(2)} p ${this.liveDriverValues.percussion.toFixed(2)} b ${this.liveDriverValues.bass.toFixed(2)} l ${this.liveDriverValues.lead.toFixed(2)}`,
-          `m ${this.liveDriverValues.masterLow.toFixed(2)}/${this.liveDriverValues.masterMid.toFixed(2)}/${this.liveDriverValues.masterHigh.toFixed(2)} ${this.masterShape} d${this.masterDamping}`,
+          `k ${this.liveDriverValues.kick.toFixed(2)} p ${this.liveDriverValues.percussion.toFixed(2)} b ${this.liveDriverValues.bass.toFixed(2)} l ${this.liveDriverValues.lead.toFixed(2)} a ${this.liveDriverValues.atmospheres.toFixed(2)}`,
+          `m ${this.liveDriverValues.masterLow.toFixed(2)}/${this.liveDriverValues.masterMid.toFixed(2)}/${this.liveDriverValues.masterHigh.toFixed(2)} ${this.masterShape} d${this.masterDamping} f${this.masterFocus}`,
         ]
       : [
           `score  ${this.liveScore.padStart(4)} ${this.bar(this.liveScoreValue, barWidth)} target=${this.targetEnergy}`,
           `kick   ${this.liveDriverValues.kick.toFixed(2)} ${this.bar(this.liveDriverValues.kick, barWidth)}  percussion ${this.liveDriverValues.percussion.toFixed(2)} ${this.bar(this.liveDriverValues.percussion, barWidth)}`,
-          `bass   ${this.liveDriverValues.bass.toFixed(2)} ${this.bar(this.liveDriverValues.bass, barWidth)}  lead ${this.liveDriverValues.lead.toFixed(2)} ${this.bar(this.liveDriverValues.lead, barWidth)}`,
-          `master ${this.liveDriverValues.masterLow.toFixed(2)}/${this.liveDriverValues.masterMid.toFixed(2)}/${this.liveDriverValues.masterHigh.toFixed(2)} shape=${this.masterShape} damping=${this.masterDamping}`,
+          `bass   ${this.liveDriverValues.bass.toFixed(2)} ${this.bar(this.liveDriverValues.bass, barWidth)}  lead ${this.liveDriverValues.lead.toFixed(2)} ${this.bar(this.liveDriverValues.lead, barWidth)}  atmos ${this.liveDriverValues.atmospheres.toFixed(2)} ${this.bar(this.liveDriverValues.atmospheres, barWidth)}`,
+          `master ${this.liveDriverValues.masterLow.toFixed(2)}/${this.liveDriverValues.masterMid.toFixed(2)}/${this.liveDriverValues.masterHigh.toFixed(2)} shape=${this.masterShape} damping=${this.masterDamping} focus=${this.masterFocus}`,
         ];
 
     const sequenceRows = compact

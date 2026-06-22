@@ -55,6 +55,10 @@ export interface RawSequencerConfig {
   leadHueAmount?: number;
   leadSaturationAmount?: number;
   leadMode6Amount?: number;
+  atmospheresAddress?: string;
+  atmospheresSilenceMs?: number;
+  atmospheresSampleMode?: EnvelopeSampleMode;
+  hsiAtmospheresJitterAmount?: number;
   masterLowAddress?: string;
   masterMidAddress?: string;
   masterHighAddress?: string;
@@ -198,6 +202,10 @@ export function applyDefaults(raw: RawSequencerConfig): SequencerConfig {
     leadHueAmount: raw.leadHueAmount ?? 0.12,
     leadSaturationAmount: raw.leadSaturationAmount ?? 0.12,
     leadMode6Amount: raw.leadMode6Amount ?? 0.35,
+    atmospheresAddress: raw.atmospheresAddress ?? '/source/atmospheres',
+    atmospheresSilenceMs: raw.atmospheresSilenceMs ?? 0,
+    atmospheresSampleMode: raw.atmospheresSampleMode ?? 'latest',
+    hsiAtmospheresJitterAmount: raw.hsiAtmospheresJitterAmount ?? 0.10,
     masterLowAddress: raw.masterLowAddress ?? '/master/low',
     masterMidAddress: raw.masterMidAddress ?? '/master/mid',
     masterHighAddress: raw.masterHighAddress ?? '/master/high',

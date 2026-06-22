@@ -53,6 +53,9 @@ function envelopeSourceFor(address: unknown, config: SequencerConfig): EnvelopeS
   if (address === config.leadAddress) {
     return 'lead';
   }
+  if (address === config.atmospheresAddress) {
+    return 'atmospheres';
+  }
   if (address === config.masterLowAddress) {
     return 'masterLow';
   }
