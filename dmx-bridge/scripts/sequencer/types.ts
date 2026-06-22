@@ -2,6 +2,7 @@ export type EnvelopeSampleMode = 'peak' | 'latest' | 'average';
 export type Mode6Mode = 'live' | 'forceBlack' | 'simpleFirstHalf';
 export type SequenceEnergy = 'low' | 'medium' | 'high' | 'peak';
 export type EnvelopeSource = 'kick' | 'percussion' | 'bass' | 'lead' | 'masterLow' | 'masterMid' | 'masterHigh';
+export type MasterSpectrumShape = 'balanced' | 'lowpass' | 'bandpass' | 'highpass';
 
 export interface HsiStep {
   index: number;
@@ -47,6 +48,9 @@ export interface LiveEnergyState {
   masterLow: number;
   masterMid: number;
   masterHigh: number;
+  masterShape: MasterSpectrumShape;
+  masterBrightness: number;
+  masterDamping: number;
   pulse: number;
   density: number;
   harmonic: number;

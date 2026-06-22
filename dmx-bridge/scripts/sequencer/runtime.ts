@@ -92,6 +92,7 @@ export class ClockedHsiSequencer {
       (values) => this.dmxBus.send(values),
       () => this.transport.held,
       () => this.kick.latest,
+      () => this.liveEnergy.current,
       () => this.activeSequence(),
     );
   }
@@ -184,7 +185,7 @@ export class ClockedHsiSequencer {
     const countdownText = countdown
       ? ` nextSteps=${countdown.stepsRemaining}/${countdown.phraseSteps} nextBeats=${countdown.beatsRemaining.toFixed(1)}`
       : '';
-    console.log(`Energy liveScore=${liveEnergy.score.toFixed(2)} target=${liveEnergy.targetEnergy} kick=${liveEnergy.kick.toFixed(2)} percussion=${liveEnergy.percussion.toFixed(2)} bass=${liveEnergy.bass.toFixed(2)} lead=${liveEnergy.lead.toFixed(2)} masterLow=${liveEnergy.masterLow.toFixed(2)} masterMid=${liveEnergy.masterMid.toFixed(2)} masterHigh=${liveEnergy.masterHigh.toFixed(2)} pulse=${liveEnergy.pulse.toFixed(2)} density=${liveEnergy.density.toFixed(2)} harmonic=${liveEnergy.harmonic.toFixed(2)} brightness=${liveEnergy.brightness.toFixed(2)} momentum=${liveEnergy.momentum.toFixed(2)} lfoMotion=${liveEnergy.lfoMotion.toFixed(2)}${countdownText}`);
+    console.log(`Energy liveScore=${liveEnergy.score.toFixed(2)} target=${liveEnergy.targetEnergy} kick=${liveEnergy.kick.toFixed(2)} percussion=${liveEnergy.percussion.toFixed(2)} bass=${liveEnergy.bass.toFixed(2)} lead=${liveEnergy.lead.toFixed(2)} masterLow=${liveEnergy.masterLow.toFixed(2)} masterMid=${liveEnergy.masterMid.toFixed(2)} masterHigh=${liveEnergy.masterHigh.toFixed(2)} masterShape=${liveEnergy.masterShape} masterBrightness=${liveEnergy.masterBrightness.toFixed(2)} masterDamping=${liveEnergy.masterDamping.toFixed(2)} pulse=${liveEnergy.pulse.toFixed(2)} density=${liveEnergy.density.toFixed(2)} harmonic=${liveEnergy.harmonic.toFixed(2)} brightness=${liveEnergy.brightness.toFixed(2)} momentum=${liveEnergy.momentum.toFixed(2)} lfoMotion=${liveEnergy.lfoMotion.toFixed(2)}${countdownText}`);
     this.maybeSwitchSequence(event, sequencePosition, liveEnergy);
     const isNewLoop = this.transport.isStartOfLoop(sequencePosition);
     if (isNewLoop) {

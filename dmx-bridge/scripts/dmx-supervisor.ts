@@ -48,6 +48,8 @@ class Supervisor {
   private liveScoreValue = 0;
   private targetEnergy = '-';
   private liveDrivers = 'kick=0.00 percussion=0.00 lfoMotion=0.00';
+  private masterShape = 'balanced';
+  private masterDamping = '1.00';
   private liveDriverValues = {
     kick: 0,
     percussion: 0,
@@ -637,8 +639,12 @@ class Supervisor {
         `low=${values.masterLow ?? '0.00'}`,
         `mid=${values.masterMid ?? '0.00'}`,
         `high=${values.masterHigh ?? '0.00'}`,
+        `shape=${values.masterShape ?? 'balanced'}`,
+        `damp=${values.masterDamping ?? '1.00'}`,
         `lfo=${values.lfoMotion ?? '0.00'}`,
       ].join(' ');
+      this.masterShape = values.masterShape ?? this.masterShape;
+      this.masterDamping = values.masterDamping ?? this.masterDamping;
       this.liveDriverValues = {
         kick: this.toUnitNumber(values.kick),
         percussion: this.toUnitNumber(values.percussion),
@@ -782,13 +788,13 @@ class Supervisor {
       ? [
           `score ${this.liveScore} ${this.bar(this.liveScoreValue, barWidth)} ${this.targetEnergy}`,
           `k ${this.liveDriverValues.kick.toFixed(2)} p ${this.liveDriverValues.percussion.toFixed(2)} b ${this.liveDriverValues.bass.toFixed(2)} l ${this.liveDriverValues.lead.toFixed(2)}`,
-          `m ${this.liveDriverValues.masterLow.toFixed(2)}/${this.liveDriverValues.masterMid.toFixed(2)}/${this.liveDriverValues.masterHigh.toFixed(2)} lfo ${this.liveDriverValues.lfoMotion.toFixed(2)}`,
+          `m ${this.liveDriverValues.masterLow.toFixed(2)}/${this.liveDriverValues.masterMid.toFixed(2)}/${this.liveDriverValues.masterHigh.toFixed(2)} ${this.masterShape} d${this.masterDamping}`,
         ]
       : [
           `score  ${this.liveScore.padStart(4)} ${this.bar(this.liveScoreValue, barWidth)} target=${this.targetEnergy}`,
           `kick   ${this.liveDriverValues.kick.toFixed(2)} ${this.bar(this.liveDriverValues.kick, barWidth)}  percussion ${this.liveDriverValues.percussion.toFixed(2)} ${this.bar(this.liveDriverValues.percussion, barWidth)}`,
           `bass   ${this.liveDriverValues.bass.toFixed(2)} ${this.bar(this.liveDriverValues.bass, barWidth)}  lead ${this.liveDriverValues.lead.toFixed(2)} ${this.bar(this.liveDriverValues.lead, barWidth)}`,
-          `master ${this.liveDriverValues.masterLow.toFixed(2)}/${this.liveDriverValues.masterMid.toFixed(2)}/${this.liveDriverValues.masterHigh.toFixed(2)}  lfo ${this.liveDriverValues.lfoMotion.toFixed(2)} ${this.bar(this.liveDriverValues.lfoMotion, barWidth)}`,
+          `master ${this.liveDriverValues.masterLow.toFixed(2)}/${this.liveDriverValues.masterMid.toFixed(2)}/${this.liveDriverValues.masterHigh.toFixed(2)} shape=${this.masterShape} damping=${this.masterDamping}`,
         ];
 
     const sequenceRows = compact

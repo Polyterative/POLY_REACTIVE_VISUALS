@@ -1,6 +1,6 @@
 import { dmxBlock, dmxPatchToOscArgs, type DmxPatch } from '../../src/common/dmx';
 import { clampByte, clampUnit, interpolateHue, lerp, smoothingAmount, toDMXIntensity } from './math';
-import type { HsiStep, SequenceDefinition, SequenceHsiSettings, SequencerConfig } from './types';
+import type { HsiStep, LiveEnergyState, SequenceDefinition, SequenceHsiSettings, SequencerConfig } from './types';
 
 export function hsiValuesFor(
   config: SequencerConfig,
@@ -23,6 +23,23 @@ function signedClamp(value: number) {
   return Math.max(-1, Math.min(1, value));
 }
 
+function hueWithMasterSpectrumBias(hue: number, liveEnergy: LiveEnergyState) {
+  const total = liveEnergy.masterLow + liveEnergy.masterMid + liveEnergy.masterHigh;
+  if (total <= 0.03) {
+    return hue;
+  }
+
+  const lowHighBias = (liveEnergy.masterHigh - liveEnergy.masterLow) / total;
+  const shapeAmount = liveEnergy.masterShape === 'lowpass' || liveEnergy.masterShape === 'highpass' ? 0.06 : 0;
+  const amount = Math.min(0.30, (Math.abs(lowHighBias) * 0.22) + shapeAmount);
+  if (amount <= 0) {
+    return hue;
+  }
+
+  const targetHue = lowHighBias < 0 ? 170 : 24;
+  return interpolateHue(hue, targetHue, amount);
+}
+
 export class HsiRenderer {
   private renderTimer: NodeJS.Timeout | null = null;
   private activeStep: HsiStep | null = null;
@@ -33,12 +50,14 @@ export class HsiRenderer {
   private livePercussionEnvelope = 0;
   private liveBassEnvelope = 0;
   private liveLeadEnvelope = 0;
+  private negativeSpaceDebt = 0;
 
   constructor(
     private readonly config: SequencerConfig,
     private readonly sendValues: (values: DmxPatch) => void,
     private readonly isTransportHeld: () => boolean,
     private readonly getKickEnvelope: () => number,
+    private readonly getLiveEnergy: () => LiveEnergyState,
     private readonly getSequence?: () => SequenceDefinition | null,
   ) {}
 
@@ -98,6 +117,7 @@ export class HsiRenderer {
     this.livePercussionEnvelope = 0;
     this.liveBassEnvelope = 0;
     this.liveLeadEnvelope = 0;
+    this.negativeSpaceDebt = 0;
     this.renderedStep = {
       index: this.activeStep?.index ?? 0,
       intensity: 0,
@@ -107,25 +127,32 @@ export class HsiRenderer {
     this.sendRenderedStep(this.renderedStep);
   }
 
-  private targetFor(step: HsiStep): HsiStep {
+  private targetFor(step: HsiStep, deltaMs: number, now: number): HsiStep {
     const sequenceHsi = this.getSequence?.()?.hsi;
     const baseIntensityScale = sequenceHsi?.baseIntensityScale ?? this.config.hsiBaseIntensityScale;
     const liveKickAmount = sequenceHsi?.liveKickAmount ?? this.config.hsiLiveKickAmount;
     const livePercussionAmount = sequenceHsi?.livePercussionAmount ?? this.config.hsiLivePercussionAmount;
-    const memoryIntensity = (this.config.kickMemoryRate > 0 ? step.intensity : step.intensity * this.getKickEnvelope()) * baseIntensityScale;
-    const liveKickIntensity = this.liveKickEnvelope * liveKickAmount * this.config.stepIntensity;
-    const livePercussionIntensity = this.livePercussionEnvelope * livePercussionAmount * this.config.stepIntensity;
-    const liveBassIntensity = this.liveBassEnvelope * this.config.hsiLiveBassAmount * this.config.stepIntensity;
-    const liveLeadIntensity = this.liveLeadEnvelope * this.config.hsiLiveLeadAmount * this.config.stepIntensity;
+    const liveEnergy = this.getLiveEnergy();
+    const masterDamping = liveEnergy.masterDamping;
+    const masterBrightness = liveEnergy.masterBrightness;
+    const memoryScale = 0.55 + (masterDamping * 0.45);
+    const liveScale = 0.25 + (masterDamping * 0.75);
+    const intensityCap = this.config.stepIntensity * (0.48 + (masterDamping * 0.52));
+    const memoryIntensity = (this.config.kickMemoryRate > 0 ? step.intensity : step.intensity * this.getKickEnvelope()) * baseIntensityScale * memoryScale;
+    const liveKickIntensity = this.liveKickEnvelope * liveKickAmount * this.config.stepIntensity * liveScale;
+    const livePercussionIntensity = this.livePercussionEnvelope * livePercussionAmount * this.config.stepIntensity * liveScale;
+    const liveBassIntensity = this.liveBassEnvelope * this.config.hsiLiveBassAmount * this.config.stepIntensity * liveScale;
+    const liveLeadIntensity = this.liveLeadEnvelope * this.config.hsiLiveLeadAmount * this.config.stepIntensity * liveScale;
     const lowVsLead = signedClamp(this.liveBassEnvelope - this.liveLeadEnvelope);
     const sharpVsPulse = signedClamp((this.livePercussionEnvelope + this.liveLeadEnvelope) - (this.liveKickEnvelope + this.liveBassEnvelope));
     const tension = clampUnit((Math.abs(lowVsLead) * 0.6) + (Math.abs(sharpVsPulse) * 0.4));
     const intensityTug = tension * this.config.hsiTensionIntensityAmount * this.config.stepIntensity;
     const shadowPull = Math.max(0, lowVsLead) * this.config.hsiTensionIntensityAmount * this.config.stepIntensity * 0.35;
     const outputIntensity = Math.min(
-      this.config.stepIntensity,
+      intensityCap,
       clampUnit(memoryIntensity + liveKickIntensity + livePercussionIntensity + liveBassIntensity + liveLeadIntensity + intensityTug - shadowPull),
     );
+    const breathedIntensity = this.applyNegativeSpaceDebt(outputIntensity, liveEnergy, deltaMs, now);
     const hueTug = signedClamp(
       (this.liveLeadEnvelope * 0.85)
       + (this.livePercussionEnvelope * 0.35)
@@ -137,15 +164,36 @@ export class HsiRenderer {
       + (this.livePercussionEnvelope * 0.30)
       - (this.liveBassEnvelope * 0.25),
     );
-    const liveHue = (step.hue + (hueTug * this.config.hsiTensionHueAmount * 255) + 256) % 256;
-    const liveSaturation = clampByte(step.saturation + (saturationTug * this.config.hsiTensionSaturationAmount * 255));
+    const tensionHue = (step.hue + (hueTug * this.config.hsiTensionHueAmount * 255) + 256) % 256;
+    const liveHue = hueWithMasterSpectrumBias(tensionHue, liveEnergy);
+    const saturationScale = liveEnergy.masterShape === 'lowpass'
+      ? Math.max(0.92, 0.86 + (masterBrightness * 0.14))
+      : 0.86 + (masterBrightness * 0.14);
+    const liveSaturation = clampByte((step.saturation + (saturationTug * this.config.hsiTensionSaturationAmount * 255)) * saturationScale);
 
     return {
       index: step.index,
-      intensity: outputIntensity,
+      intensity: breathedIntensity,
       hue: liveHue,
       saturation: liveSaturation,
     };
+  }
+
+  private applyNegativeSpaceDebt(intensity: number, liveEnergy: LiveEnergyState, deltaMs: number, now: number) {
+    const brightPressure = clampUnit((intensity - 0.36) / 0.42);
+    const quietPermission = clampUnit((0.34 - liveEnergy.score) / 0.34);
+    const breathWindow = clampUnit((Math.sin((now / 7200) * Math.PI * 2) - 0.15) / 0.85);
+
+    this.negativeSpaceDebt = clampUnit(
+      this.negativeSpaceDebt
+      + (brightPressure * (deltaMs / 5200))
+      - ((1 - brightPressure) * (deltaMs / 18000)),
+    );
+
+    const dip = clampUnit(this.negativeSpaceDebt * (0.30 + (quietPermission * 0.70)) * breathWindow);
+    this.negativeSpaceDebt = clampUnit(this.negativeSpaceDebt - (dip * (deltaMs / 2600)));
+
+    return intensity * Math.max(0.06, 1 - (dip * 0.92));
   }
 
   private decayLiveEnvelopes(deltaMs: number) {
@@ -166,7 +214,7 @@ export class HsiRenderer {
       return;
     }
 
-    const target = this.targetFor(this.activeStep);
+    const target = this.targetFor(this.activeStep, deltaMs, now);
     if (!this.renderedStep) {
       this.renderedStep = target;
       this.sendRenderedStep(this.renderedStep);

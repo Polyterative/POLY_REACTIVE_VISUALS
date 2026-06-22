@@ -1,5 +1,5 @@
 import { clampUnit, lerp } from './math';
-import type { EnvelopeSource, LiveEnergyState, SequenceEnergy } from './types';
+import type { EnvelopeSource, LiveEnergyState, MasterSpectrumShape, SequenceEnergy } from './types';
 
 function energyForScore(score: number): SequenceEnergy {
   if (score < 0.18) {
@@ -12,6 +12,38 @@ function energyForScore(score: number): SequenceEnergy {
     return 'high';
   }
   return 'peak';
+}
+
+function analyzeMasterSpectrum(low: number, mid: number, high: number) {
+  const total = low + mid + high;
+  if (total <= 0.03) {
+    return {
+      shape: 'balanced' as MasterSpectrumShape,
+      brightness: 1,
+      damping: 1,
+    };
+  }
+
+  const lowShare = low / total;
+  const midShare = mid / total;
+  const highShare = high / total;
+  const shape: MasterSpectrumShape = lowShare >= 0.50 && highShare <= 0.22
+    ? 'lowpass'
+    : highShare >= 0.45 && lowShare <= 0.26
+      ? 'highpass'
+      : midShare >= 0.48 && lowShare <= 0.38 && highShare <= 0.38
+        ? 'bandpass'
+        : 'balanced';
+  const brightness = clampUnit((highShare * 1.25) + (midShare * 0.42) - (lowShare * 0.24));
+  const damping = shape === 'lowpass'
+    ? clampUnit(0.38 + (brightness * 0.52))
+    : shape === 'bandpass'
+      ? clampUnit(0.68 + (brightness * 0.20))
+      : shape === 'highpass'
+        ? clampUnit(0.78 + (brightness * 0.14))
+        : 1;
+
+  return { shape, brightness, damping };
 }
 
 export class LiveEnergyTracker {
@@ -37,6 +69,9 @@ export class LiveEnergyTracker {
     masterLow: 0,
     masterMid: 0,
     masterHigh: 0,
+    masterShape: 'balanced',
+    masterBrightness: 1,
+    masterDamping: 1,
     pulse: 0,
     density: 0,
     harmonic: 0,
@@ -72,13 +107,14 @@ export class LiveEnergyTracker {
     const masterLow = this.sampleEnvelope('masterLow', 2);
     const masterMid = this.sampleEnvelope('masterMid', 2);
     const masterHigh = this.sampleEnvelope('masterHigh', 2);
+    const spectrum = analyzeMasterSpectrum(masterLow.value, masterMid.value, masterHigh.value);
     const lfoMotion = this.lfoMotionCount > 0 ? this.lfoMotionSum / this.lfoMotionCount : 0;
-    const pulse = clampUnit((kick.value * 0.50) + (bass.value * this.weights.bass * 0.32) + (masterLow.value * this.weights.master * 0.18));
-    const density = clampUnit((percussion.value * 0.54) + (lead.density * this.weights.lead * 0.24) + (masterMid.value * this.weights.master * 0.22));
-    const harmonic = clampUnit((bass.value * this.weights.bass * 0.38) + (lead.value * this.weights.lead * 0.42) + (masterMid.value * this.weights.master * 0.20));
-    const brightness = clampUnit((percussion.value * 0.24) + (lead.value * this.weights.lead * 0.42) + (masterHigh.value * this.weights.master * 0.34));
+    const pulse = clampUnit(((kick.value * 0.50) + (bass.value * this.weights.bass * 0.32) + (masterLow.value * this.weights.master * 0.18)) * (0.75 + (spectrum.damping * 0.25)));
+    const density = clampUnit(((percussion.value * 0.54) + (lead.density * this.weights.lead * 0.24) + (masterMid.value * this.weights.master * 0.22)) * spectrum.damping);
+    const harmonic = clampUnit((bass.value * this.weights.bass * 0.38) + (lead.value * this.weights.lead * 0.42 * spectrum.damping) + (masterMid.value * this.weights.master * 0.20));
+    const brightness = clampUnit(((percussion.value * 0.24) + (lead.value * this.weights.lead * 0.42) + (masterHigh.value * this.weights.master * 0.34)) * spectrum.brightness);
 
-    const instantScore = clampUnit(
+    const rawScore = clampUnit(
       (kick.peak * 0.20)
       + (kick.average * 0.09)
       + (kick.density * 0.10)
@@ -95,6 +131,7 @@ export class LiveEnergyTracker {
       + (masterHigh.average * this.weights.master * 0.06)
       + (lfoMotion * 0.04),
     );
+    const instantScore = clampUnit(rawScore * spectrum.damping);
     const smoothing = instantScore >= this.state.score ? 0.34 : 0.12;
     const previousScore = this.state.score;
     const score = lerp(this.state.score, instantScore, smoothing);
@@ -109,6 +146,9 @@ export class LiveEnergyTracker {
       masterLow: masterLow.value,
       masterMid: masterMid.value,
       masterHigh: masterHigh.value,
+      masterShape: spectrum.shape,
+      masterBrightness: spectrum.brightness,
+      masterDamping: spectrum.damping,
       pulse,
       density,
       harmonic,
