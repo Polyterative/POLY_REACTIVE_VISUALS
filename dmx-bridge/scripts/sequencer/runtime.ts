@@ -2,14 +2,17 @@ import { Server, type OscMessage } from 'node-osc';
 import { mergeDmxPatches, type DmxPatch } from '../../src/common/dmx';
 import { DmxBus } from './dmx-bus';
 import { hsiValuesFor, HsiRenderer } from './hsi-renderer';
+import { LiveEnergyTracker } from './live-energy';
 import { clampByte, interpolateHue, mulberry32 } from './math';
 import { LoopMemory } from './loop-memory';
 import { Mode6Renderer } from './mode6-renderer';
 import { parseSequencerOscEvent, type SequencerOscEvent } from './osc-messages';
+import { SequenceArranger } from './sequence-arranger';
+import { createSequenceBank } from './sequence-bank';
 import { EnvelopeSignal, LfoSignal } from './signals';
 import { createParameterLocks, createSteps } from './steps';
 import { TransportGate } from './transport';
-import type { HsiStep, SequencerConfig } from './types';
+import type { HsiStep, SequenceDefinition, SequencerConfig } from './types';
 
 function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -17,8 +20,8 @@ function delay(ms: number) {
 
 export class ClockedHsiSequencer {
   private readonly dmxBus: DmxBus;
-  private readonly steps: HsiStep[];
-  private readonly baseHues: number[];
+  private steps: HsiStep[];
+  private baseHues: number[];
   private readonly mode6Memory: number[];
   private readonly parameterLocks: ReturnType<typeof createParameterLocks>;
   private readonly kick = new EnvelopeSignal();
@@ -28,6 +31,9 @@ export class ClockedHsiSequencer {
   private readonly hsi: HsiRenderer;
   private readonly transport: TransportGate;
   private readonly loopMemory: LoopMemory;
+  private readonly liveEnergy = new LiveEnergyTracker();
+  private readonly sequenceBank: SequenceDefinition[];
+  private readonly arranger: SequenceArranger | null;
   private server?: Server;
   private lastSentStep: HsiStep | null = null;
   private transitionId = 0;
@@ -35,7 +41,11 @@ export class ClockedHsiSequencer {
 
   constructor(private readonly config: SequencerConfig) {
     this.dmxBus = new DmxBus(config.dmxHost, config.dmxPort);
-    this.steps = createSteps(config);
+    this.sequenceBank = createSequenceBank(config);
+    this.arranger = this.sequenceBank.length > 0
+      ? new SequenceArranger(this.sequenceBank, config.seed, config.sequenceEnergyChangeBeats)
+      : null;
+    this.steps = this.arranger?.active.hsi.steps ?? createSteps(config);
     this.baseHues = this.steps.map((step) => step.hue);
     this.mode6Memory = new Array<number>(this.steps.length).fill(config.mode6FloorIntensity);
     this.parameterLocks = createParameterLocks(config);
@@ -60,12 +70,14 @@ export class ClockedHsiSequencer {
         percussionAccent: this.percussionAccent,
         lfoValue: this.lfo.value,
       }),
+      () => this.activeSequence(),
     );
     this.hsi = new HsiRenderer(
       config,
       (values) => this.dmxBus.send(values),
       () => this.transport.held,
       () => this.kick.latest,
+      () => this.activeSequence(),
     );
   }
 
@@ -108,6 +120,7 @@ export class ClockedHsiSequencer {
       const value = event.source === 'kick'
         ? this.kick.record(event.value)
         : this.percussion.record(event.value);
+      this.liveEnergy.recordEnvelope(event.source, value);
       if (event.source === 'percussion') {
         this.percussionAccent = Math.max(this.percussionAccent, value);
       }
@@ -122,7 +135,8 @@ export class ClockedHsiSequencer {
     }
 
     if (event.type === 'lfo') {
-      this.lfo.record(event.value);
+      const value = this.lfo.record(event.value);
+      this.liveEnergy.recordLfo(value);
     }
   }
 
@@ -137,6 +151,13 @@ export class ClockedHsiSequencer {
     }
 
     const sequencePosition = event.clockStep % this.steps.length;
+    const liveEnergy = this.liveEnergy.sampleStep();
+    const countdown = this.arranger?.countdown({ beat: event.beat, bar: event.bar }, sequencePosition, this.steps.length);
+    const countdownText = countdown
+      ? ` nextSteps=${countdown.stepsRemaining}/${countdown.phraseSteps} nextBeats=${countdown.beatsRemaining.toFixed(1)}`
+      : '';
+    console.log(`Energy liveScore=${liveEnergy.score.toFixed(2)} target=${liveEnergy.targetEnergy} kick=${liveEnergy.kick.toFixed(2)} percussion=${liveEnergy.percussion.toFixed(2)} lfoMotion=${liveEnergy.lfoMotion.toFixed(2)}${countdownText}`);
+    this.maybeSwitchSequence(event, sequencePosition, liveEnergy);
     const isNewLoop = this.transport.isStartOfLoop(sequencePosition);
     if (isNewLoop) {
       this.loopMemory.applyLoop(Number.isFinite(event.beat) ? event.beat : 0);
@@ -164,6 +185,27 @@ export class ClockedHsiSequencer {
     console.log(`DMX step=${step.index + 1}/${this.steps.length} beat=${event.beat.toFixed(3)} bar=${event.bar} bpm=${event.bpm.toFixed(2)}`);
   }
 
+  private activeSequence() {
+    return this.arranger?.active ?? null;
+  }
+
+  private maybeSwitchSequence(event: Extract<SequencerOscEvent, { type: 'clockStep' }>, sequencePosition: number, liveEnergy = this.liveEnergy.current) {
+    const transition = this.arranger?.maybeSwitch({ beat: event.beat, bar: event.bar }, sequencePosition, liveEnergy);
+    if (!transition) {
+      return;
+    }
+
+    this.steps = transition.current.hsi.steps;
+    this.baseHues = transition.current.hsi.baseHues;
+    this.loopMemory.setSequence(this.steps, this.baseHues, this.mode6Memory);
+    this.mode6.resetForSequence();
+    const countdown = this.arranger?.countdown({ beat: event.beat, bar: event.bar }, sequencePosition, this.steps.length);
+    const countdownText = countdown
+      ? ` nextSteps=${countdown.stepsRemaining}/${countdown.phraseSteps} nextBeats=${countdown.beatsRemaining.toFixed(1)}`
+      : '';
+    console.log(`Sequence ${transition.previous.id} -> ${transition.current.id} sequenceEnergy=${transition.current.energy} sequenceRating=${transition.current.sequenceRating.toFixed(2)} liveScore=${transition.liveEnergy.score.toFixed(2)} target=${transition.liveEnergy.targetEnergy} phrase=${transition.current.phraseBeats}${countdownText}`);
+  }
+
   private async handleTransportChange(isPlaying: boolean) {
     if (isPlaying && !this.config.ignorePlayState) {
       console.log('Clock transport play; waiting for step 1 downbeat');
@@ -180,14 +222,14 @@ export class ClockedHsiSequencer {
 
   private valuesFor(step: HsiStep, mode6RunValue = 0): DmxPatch {
     return mergeDmxPatches(
-      this.hsi.enabled ? [] : hsiValuesFor(this.config, step, this.kick.latest, this.percussionAccent),
+      this.hsi.enabled ? [] : hsiValuesFor(this.config, step, this.kick.latest, this.percussionAccent, this.activeSequence()?.hsi),
       this.mode6.valuesFor(step, mode6RunValue),
     );
   }
 
   private fixtureInitValues(step: HsiStep): DmxPatch {
     return mergeDmxPatches(
-      hsiValuesFor(this.config, step, this.kick.latest, this.percussionAccent),
+      hsiValuesFor(this.config, step, this.kick.latest, this.percussionAccent, this.activeSequence()?.hsi),
       [[this.config.base + 5, 0] as const],
       this.mode6.blackoutValues(),
     );
@@ -291,6 +333,9 @@ export class ClockedHsiSequencer {
     console.log(`Color slew ${this.config.transitionFrames} frames every ${this.config.transitionIntervalMs}ms`);
     console.log(`Startup cue ${this.config.startupCueMs > 0 ? `white for ${this.config.startupCueMs}ms before clock listening` : 'disabled'}`);
     console.log(`Black steps ${this.config.blackStepNumbers.size > 0 ? Array.from(this.config.blackStepNumbers).sort((a, b) => a - b).join(',') : 'none'}`);
+    console.log(this.sequenceBank.length > 0
+      ? `Sequence bank enabled size=${this.sequenceBank.length} active=${this.activeSequence()?.id} sequenceEnergy=${this.activeSequence()?.energy} sequenceRating=${this.activeSequence()?.sequenceRating.toFixed(2)} phrase=${this.activeSequence()?.phraseBeats}`
+      : 'Sequence bank disabled; using one fixed sequence');
     console.log(`Mode 6 bases ${this.config.mode6Bases.length > 0 ? this.config.mode6Bases.join(',') : 'none'}${this.config.mode6Mode === 'forceBlack' ? ' forced black' : this.config.mode6Mode === 'simpleFirstHalf' ? ` simple first-half effect=${this.config.mode6SimpleEffect} intensity=${Math.round(this.config.mode6SimpleIntensity * 100)}%` : ` shared intensity=${Math.round(this.config.mode6Intensity * 100)}% floor=${Math.round(this.config.mode6FloorIntensity * 100)}% memoryRate=${this.config.mode6MemoryRate} accent=${this.config.mode6AccentAmount} pulse=${this.config.mode6PulseMin}-${this.config.mode6PulseMax}`}`);
     console.log(`Mode 6 retrigger ${this.config.mode6Mode === 'forceBlack' ? 'disabled by force-black' : this.config.mode6Mode === 'simpleFirstHalf' ? 'clock-step only; no timer reset' : this.config.mode6RetriggerStepNumbers.size > 0 ? `steps=${Array.from(this.config.mode6RetriggerStepNumbers).sort((a, b) => a - b).join(',')} hold=${this.config.mode6RetriggerMs}ms` : 'disabled'}`);
     console.log(`Mode 6 step effects ${this.config.mode6StepEffects.size > 0 ? Array.from(this.config.mode6StepEffects.entries()).map(([step, effect]) => `${step}:${effect}`).join(',') : 'none'}`);

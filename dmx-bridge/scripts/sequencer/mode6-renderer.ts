@@ -1,6 +1,6 @@
 import { dmxBlock, mergeDmxPatches, type DmxPatch } from '../../src/common/dmx';
 import { clampByte, clampUnit, lerp, toDMXIntensity } from './math';
-import type { HsiStep, SequencerConfig } from './types';
+import type { HsiStep, SequenceDefinition, SequencerConfig } from './types';
 
 const MODE6_PULSING_SELECT = 50;
 const MODE6_STATIC_PARAMS = [10, 0, 255, 0];
@@ -27,6 +27,7 @@ export class Mode6Renderer {
     private readonly mode6Memory: number[],
     private readonly random: () => number,
     private readonly getLiveState: () => { kickEnvelope: number; percussionAccent: number; lfoValue: number },
+    private readonly getSequence?: () => SequenceDefinition | null,
   ) {}
 
   blackoutValues(): DmxPatch {
@@ -46,16 +47,20 @@ export class Mode6Renderer {
       return this.config.mode6Bases.length > 0 && step.index === 0;
     }
 
+    const sequenceMode6 = this.getSequence?.()?.mode6;
+    const retriggerStepNumbers = sequenceMode6?.retriggerStepNumbers ?? this.config.mode6RetriggerStepNumbers;
+    const stepEffects = sequenceMode6?.stepEffects ?? this.config.mode6StepEffects;
     return this.config.mode6Bases.length > 0
       && this.config.mode6RetriggerMs > 0
-      && (this.config.mode6RetriggerStepNumbers.has(step.index + 1)
-        || this.config.mode6StepEffects.has(step.index + 1)
+      && (retriggerStepNumbers.has(step.index + 1)
+        || stepEffects.has(step.index + 1)
         || this.activeRandomEffects.has(step.index + 1));
   }
 
   isActiveStep(step: HsiStep) {
-    return this.config.mode6ActiveStepNumbers.size === 0
-      || this.config.mode6ActiveStepNumbers.has(step.index + 1)
+    const activeStepNumbers = this.getSequence?.()?.mode6.activeStepNumbers ?? this.config.mode6ActiveStepNumbers;
+    return activeStepNumbers.size === 0
+      || activeStepNumbers.has(step.index + 1)
       || this.activeRandomEffects.has(step.index + 1);
   }
 
@@ -63,7 +68,8 @@ export class Mode6Renderer {
     const stepNumber = step.index + 1;
     this.activeRandomEffects.delete(stepNumber);
 
-    const chance = this.config.mode6RandomStepChances.get(stepNumber);
+    const randomStepChances = this.getSequence?.()?.mode6.randomStepChances ?? this.config.mode6RandomStepChances;
+    const chance = randomStepChances.get(stepNumber);
     if (chance === undefined) {
       return;
     }
@@ -99,12 +105,15 @@ export class Mode6Renderer {
     }
 
     const { kickEnvelope, percussionAccent, lfoValue } = this.getLiveState();
-    const learnedIntensity = this.config.mode6MemoryRate > 0 ? this.mode6Memory[step.index] : this.config.mode6Intensity;
-    const liveAccent = Math.max(kickEnvelope, percussionAccent) * this.config.mode6AccentAmount;
-    const outputMode6Intensity = clampUnit(Math.max(this.config.mode6FloorIntensity, learnedIntensity) + (liveAccent * this.config.mode6Intensity));
+    const sequenceMode6 = this.getSequence?.()?.mode6;
+    const mode6Intensity = sequenceMode6?.intensity ?? this.config.mode6Intensity;
+    const mode6AccentAmount = sequenceMode6?.accentAmount ?? this.config.mode6AccentAmount;
+    const learnedIntensity = this.config.mode6MemoryRate > 0 ? this.mode6Memory[step.index] : mode6Intensity;
+    const liveAccent = Math.max(kickEnvelope, percussionAccent) * mode6AccentAmount;
+    const outputMode6Intensity = clampUnit(Math.max(this.config.mode6FloorIntensity, learnedIntensity) + (liveAccent * mode6Intensity));
     const lfoOffset = Math.round((lfoValue - 0.5) * 32);
     const mode6Hue = clampByte((step.hue + lfoOffset + 256) % 256);
-    const pulseAmount = this.config.mode6Intensity > 0 ? clampUnit(outputMode6Intensity / this.config.mode6Intensity) : 0;
+    const pulseAmount = mode6Intensity > 0 ? clampUnit(outputMode6Intensity / mode6Intensity) : 0;
     const pulseShape = clampByte(lerp(this.config.mode6PulseMin, this.config.mode6PulseMax, pulseAmount));
     const mode6Select = this.selectForStep(step);
     const mode6Params = this.paramsFor(mode6Select, pulseShape, mode6Hue);
@@ -134,6 +143,12 @@ export class Mode6Renderer {
     this.retriggerId += 1;
   }
 
+  resetForSequence() {
+    this.activeRandomEffects.clear();
+    this.blackoutLatched = false;
+    this.cancelRunReset();
+  }
+
   scheduleRunReset(sendRunValue: (runValue: number) => void) {
     if (this.config.mode6Mode !== 'live') {
       return;
@@ -149,12 +164,14 @@ export class Mode6Renderer {
   }
 
   private chooseRandomEffect() {
-    const index = Math.floor(this.random() * this.config.mode6RandomEffects.length);
-    return this.config.mode6RandomEffects[index] ?? MODE6_PULSING_SELECT;
+    const effects = this.getSequence?.()?.mode6.randomEffects ?? this.config.mode6RandomEffects;
+    const index = Math.floor(this.random() * effects.length);
+    return effects[index] ?? MODE6_PULSING_SELECT;
   }
 
   private selectForStep(step: HsiStep) {
-    const stepEffect = this.config.mode6StepEffects.get(step.index + 1);
+    const stepEffects = this.getSequence?.()?.mode6.stepEffects ?? this.config.mode6StepEffects;
+    const stepEffect = stepEffects.get(step.index + 1);
     if (stepEffect !== undefined) {
       this.currentSelect = stepEffect;
       return this.currentSelect;

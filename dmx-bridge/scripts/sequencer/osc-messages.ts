@@ -2,7 +2,7 @@ import type { OscMessage } from 'node-osc';
 import type { SequencerConfig } from './types';
 
 export type SequencerOscEvent =
-  | { type: 'clockStep'; clockStep: number; beat: number; bar: unknown; bpm: number; isPlaying: boolean }
+  | { type: 'clockStep'; clockStep: number; beat: number; bar: number; bpm: number; isPlaying: boolean }
   | { type: 'envelope'; source: 'kick' | 'percussion'; value: number }
   | { type: 'lfo'; value: number }
   | { type: 'ignored' };
@@ -38,7 +38,7 @@ export function parseSequencerOscEvent(message: OscMessage, config: SequencerCon
     type: 'clockStep',
     clockStep: Number(firstArg),
     beat: Number(beatArg),
-    bar: barArg,
+    bar: Number(barArg),
     bpm: Number(bpmArg),
     isPlaying: playArg !== 0,
   };

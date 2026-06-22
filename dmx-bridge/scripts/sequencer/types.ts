@@ -1,11 +1,47 @@
 export type EnvelopeSampleMode = 'peak' | 'latest' | 'average';
 export type Mode6Mode = 'live' | 'forceBlack' | 'simpleFirstHalf';
+export type SequenceEnergy = 'low' | 'medium' | 'high' | 'peak';
 
 export interface HsiStep {
   index: number;
   intensity: number;
   hue: number;
   saturation: number;
+}
+
+export interface SequenceHsiSettings {
+  steps: HsiStep[];
+  baseHues: number[];
+  baseIntensityScale: number;
+  liveKickAmount: number;
+  livePercussionAmount: number;
+}
+
+export interface SequenceMode6Settings {
+  activeStepNumbers: Set<number>;
+  retriggerStepNumbers: Set<number>;
+  stepEffects: Map<number, number>;
+  randomStepChances: Map<number, number>;
+  randomEffects: number[];
+  intensity: number;
+  accentAmount: number;
+}
+
+export interface SequenceDefinition {
+  id: string;
+  energy: SequenceEnergy;
+  sequenceRating: number;
+  phraseBeats: number;
+  hsi: SequenceHsiSettings;
+  mode6: SequenceMode6Settings;
+}
+
+export interface LiveEnergyState {
+  score: number;
+  targetEnergy: SequenceEnergy;
+  kick: number;
+  percussion: number;
+  lfoMotion: number;
 }
 
 export interface ParameterLock {
@@ -34,6 +70,10 @@ export interface SequencerConfig {
   startupCueMs: number;
   diagnosticMode: string;
   blackStepNumbers: Set<number>;
+  sequenceEnabled: boolean;
+  sequenceBankSize: number;
+  sequencePhraseBeats: number[];
+  sequenceEnergyChangeBeats: number;
   kickAddress: string;
   kickMemoryRate: number;
   kickSilenceMs: number;

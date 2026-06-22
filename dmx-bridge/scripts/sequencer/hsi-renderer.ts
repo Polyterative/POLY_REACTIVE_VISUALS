@@ -1,15 +1,17 @@
 import { dmxBlock, dmxPatchToOscArgs, type DmxPatch } from '../../src/common/dmx';
 import { clampByte, clampUnit, interpolateHue, lerp, smoothingAmount, toDMXIntensity } from './math';
-import type { HsiStep, SequencerConfig } from './types';
+import type { HsiStep, SequenceDefinition, SequenceHsiSettings, SequencerConfig } from './types';
 
 export function hsiValuesFor(
   config: SequencerConfig,
   step: HsiStep,
   kickEnvelope: number,
   percussionAccent: number,
+  sequenceHsi?: SequenceHsiSettings,
 ) : DmxPatch {
   const memoryIntensity = config.kickMemoryRate > 0 ? step.intensity : step.intensity * kickEnvelope;
-  const outputIntensity = clampUnit(memoryIntensity + (percussionAccent * config.percussionAccentAmount * config.stepIntensity));
+  const livePercussionAmount = sequenceHsi?.livePercussionAmount ?? config.hsiLivePercussionAmount;
+  const outputIntensity = clampUnit(memoryIntensity + (percussionAccent * livePercussionAmount * config.stepIntensity));
   return dmxBlock(config.base, [toDMXIntensity(outputIntensity), step.hue, step.saturation]);
 }
 
@@ -31,6 +33,7 @@ export class HsiRenderer {
     private readonly sendValues: (values: DmxPatch) => void,
     private readonly isTransportHeld: () => boolean,
     private readonly getKickEnvelope: () => number,
+    private readonly getSequence?: () => SequenceDefinition | null,
   ) {}
 
   get enabled() {
@@ -89,9 +92,13 @@ export class HsiRenderer {
   }
 
   private targetFor(step: HsiStep): HsiStep {
-    const memoryIntensity = (this.config.kickMemoryRate > 0 ? step.intensity : step.intensity * this.getKickEnvelope()) * this.config.hsiBaseIntensityScale;
-    const liveKickIntensity = this.liveKickEnvelope * this.config.hsiLiveKickAmount * this.config.stepIntensity;
-    const livePercussionIntensity = this.livePercussionEnvelope * this.config.hsiLivePercussionAmount * this.config.stepIntensity;
+    const sequenceHsi = this.getSequence?.()?.hsi;
+    const baseIntensityScale = sequenceHsi?.baseIntensityScale ?? this.config.hsiBaseIntensityScale;
+    const liveKickAmount = sequenceHsi?.liveKickAmount ?? this.config.hsiLiveKickAmount;
+    const livePercussionAmount = sequenceHsi?.livePercussionAmount ?? this.config.hsiLivePercussionAmount;
+    const memoryIntensity = (this.config.kickMemoryRate > 0 ? step.intensity : step.intensity * this.getKickEnvelope()) * baseIntensityScale;
+    const liveKickIntensity = this.liveKickEnvelope * liveKickAmount * this.config.stepIntensity;
+    const livePercussionIntensity = this.livePercussionEnvelope * livePercussionAmount * this.config.stepIntensity;
     const outputIntensity = Math.min(this.config.stepIntensity, clampUnit(memoryIntensity + liveKickIntensity + livePercussionIntensity));
 
     return {

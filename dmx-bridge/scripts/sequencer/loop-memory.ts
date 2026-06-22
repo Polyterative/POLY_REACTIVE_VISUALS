@@ -23,9 +23,9 @@ export interface LoopMemoryLogger {
 
 export class LoopMemory {
   private readonly config: SequencerConfig;
-  private readonly steps: HsiStep[];
-  private readonly baseHues: number[];
-  private readonly mode6Memory: number[];
+  private steps: HsiStep[];
+  private baseHues: number[];
+  private mode6Memory: number[];
   private readonly kick: EnvelopeSignal;
   private readonly percussion: EnvelopeSignal;
   private readonly lfo: LfoSignal;
@@ -51,6 +51,15 @@ export class LoopMemory {
     this.percussionLoopSamples = new Array<number>(this.steps.length).fill(0);
     this.lfoLoopSamples = new Array<number>(this.steps.length).fill(0.5);
     this.logger = logger;
+  }
+
+  setSequence(steps: HsiStep[], baseHues: number[], mode6Memory: number[]) {
+    if (steps.length !== this.kickLoopSamples.length || baseHues.length !== this.kickLoopSamples.length || mode6Memory.length !== this.kickLoopSamples.length) {
+      throw new Error('Cannot switch to a sequence with a different step count');
+    }
+    this.steps = steps;
+    this.baseHues = baseHues;
+    this.mode6Memory = mode6Memory;
   }
 
   recordSample(sequencePosition: number) {

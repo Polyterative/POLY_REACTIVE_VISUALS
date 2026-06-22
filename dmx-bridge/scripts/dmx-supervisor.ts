@@ -25,6 +25,17 @@ class Supervisor {
   private stopping = false;
   private restartingAll = false;
   private restartQueued = false;
+  private readonly dashboardEnabled = process.stdout.isTTY && process.env.DMX_SUPERVISOR_TUI !== '0';
+  private dashboardTimer?: NodeJS.Timeout;
+  private readonly recentEvents: string[] = [];
+  private activeSequence = '-';
+  private sequenceEnergy = '-';
+  private sequencePhrase = '-';
+  private sequenceRating = '-';
+  private nextChange = '-';
+  private liveScore = '0.00';
+  private targetEnergy = '-';
+  private liveDrivers = 'kick=0.00 percussion=0.00 lfoMotion=0.00';
 
   constructor(root: string, configPath: string, config: SupervisorConfig, variantName: string, variant: DMXVariantConfig) {
     this.root = root;
@@ -41,11 +52,19 @@ class Supervisor {
   }
 
   start() {
+    this.logEvent(`DMX supervisor (${this.variantName})`);
+    if (this.variant.description) {
+      this.logEvent(this.variant.description);
+    }
     this.printHeader();
     for (const child of this.children) {
       this.startChild(child);
     }
 
+    if (this.dashboardEnabled) {
+      this.dashboardTimer = setInterval(() => this.renderDashboard(), 250);
+      this.renderDashboard();
+    }
     if (this.statusIntervalMs > 0) {
       this.statusTimer = setInterval(() => this.printStatus(), this.statusIntervalMs);
     }
@@ -85,14 +104,10 @@ class Supervisor {
   }
 
   private printHeader() {
-    console.log(`DMX supervisor (${this.variantName})`);
-    if (this.variant.description) {
-      console.log(this.variant.description);
-    }
-    console.log(`Bridge OSC ${this.variant.bridge.oscHost}:${this.variant.bridge.oscPort} driver=${this.variant.bridge.driver} fps=${this.variant.bridge.fps} serial=${this.variant.bridge.serial ?? 'n/a'}`);
-    console.log(`Clock ${this.variant.clock.mode} -> ${this.variant.clock.host}:${this.variant.clock.port} bpm=${this.variant.clock.bpm} steps=${this.variant.clock.steps}`);
-    console.log(`Sequencer ${this.variant.sequencer.listenHost}:${this.variant.sequencer.listenPort} -> ${this.variant.sequencer.dmxHost}:${this.variant.sequencer.dmxPort} base=${this.variant.sequencer.base} hsi<=${this.config.safety?.maxHsiIntensity ?? 0.1} mode6<=${this.config.safety?.maxMode6Intensity ?? 0.1}`);
-    console.log('Commands: s=status, h=help, q=quit');
+    this.logEvent(`Bridge OSC ${this.variant.bridge.oscHost}:${this.variant.bridge.oscPort} driver=${this.variant.bridge.driver} fps=${this.variant.bridge.fps} serial=${this.variant.bridge.serial ?? 'n/a'}`);
+    this.logEvent(`Clock ${this.variant.clock.mode} -> ${this.variant.clock.host}:${this.variant.clock.port} bpm=${this.variant.clock.bpm} steps=${this.variant.clock.steps}`);
+    this.logEvent(`Sequencer ${this.variant.sequencer.listenHost}:${this.variant.sequencer.listenPort} -> ${this.variant.sequencer.dmxHost}:${this.variant.sequencer.dmxPort} base=${this.variant.sequencer.base} hsi<=${this.config.safety?.maxHsiIntensity ?? 0.1} mode6<=${this.config.safety?.maxMode6Intensity ?? 0.1}`);
+    this.logEvent('Commands: s=status, h=help, q=quit');
   }
 
   private startChild(child: ManagedChild) {
@@ -100,7 +115,7 @@ class Supervisor {
     child.exitCode = undefined;
     child.exitSignal = undefined;
     child.startedAt = Date.now();
-    console.log(`[supervisor] starting ${child.name}: ${child.command} ${child.args.join(' ')}`);
+    this.logEvent(`[supervisor] starting ${child.name}: ${child.command} ${child.args.join(' ')}`);
 
     const childProcess = spawn(child.command, child.args, {
       cwd: this.root,
@@ -112,13 +127,13 @@ class Supervisor {
     child.process = childProcess;
     child.pid = childProcess.pid;
     child.status = 'running';
-    console.log(`[supervisor] ${child.name} running pid=${child.pid ?? 'unknown'}`);
+    this.logEvent(`[supervisor] ${child.name} running pid=${child.pid ?? 'unknown'}`);
 
     childProcess.stdout.on('data', (chunk: Buffer) => this.handleOutput(child, chunk, false));
     childProcess.stderr.on('data', (chunk: Buffer) => this.handleOutput(child, chunk, true));
     childProcess.on('error', (error) => {
       this.recordLine(child, `spawn error: ${error.message}`);
-      console.error(`[${child.name}] spawn error: ${error.message}`);
+      this.logEvent(`[${child.name}] spawn error: ${error.message}`, true);
     });
     childProcess.on('close', (code, signal) => this.handleClose(child, code, signal));
   }
@@ -130,11 +145,21 @@ class Supervisor {
         continue;
       }
       this.recordLine(child, trimmedLine);
+      this.updateDashboardState(child, trimmedLine);
       if (child.quietPatterns.some((pattern) => pattern.test(trimmedLine))) {
+        if (this.dashboardEnabled) {
+          this.renderDashboard();
+        }
         continue;
       }
       const output = `[${child.name}] ${trimmedLine}`;
-      if (isError) {
+      if (this.dashboardEnabled) {
+        if (this.isDashboardEvent(child, trimmedLine, isError)) {
+          this.logEvent(output, isError);
+        } else {
+          this.renderDashboard();
+        }
+      } else if (isError) {
         console.error(output);
       } else {
         console.log(output);
@@ -166,19 +191,19 @@ class Supervisor {
     const detail = `code=${code ?? 'null'} signal=${signal ?? 'none'}`;
     if (this.stopping || this.restartingAll) {
       child.status = 'exited';
-      console.log(`[supervisor] ${child.name} stopped (${detail})`);
+      this.logEvent(`[supervisor] ${child.name} stopped (${detail})`);
       return;
     }
 
     child.status = 'restarting';
-    console.error(`[supervisor] ${child.name} exited unexpectedly (${detail})`);
+    this.logEvent(`[supervisor] ${child.name} exited unexpectedly (${detail})`, true);
     if (child.lastLines.length > 0) {
-      console.error(`[supervisor] ${child.name} last logs: ${child.lastLines.join(' | ')}`);
+      this.logEvent(`[supervisor] ${child.name} last logs: ${child.lastLines.join(' | ')}`, true);
     }
 
     if (child.restarts >= this.maxRestarts) {
       child.status = 'exited';
-      console.error(`[supervisor] ${child.name} reached max restarts (${this.maxRestarts}); leaving it stopped`);
+      this.logEvent(`[supervisor] ${child.name} reached max restarts (${this.maxRestarts}); leaving it stopped`, true);
       return;
     }
 
@@ -192,6 +217,10 @@ class Supervisor {
   }
 
   private printStatus() {
+    if (this.dashboardEnabled) {
+      this.renderDashboard();
+      return;
+    }
     console.log('[supervisor] status');
     for (const name of CHILD_NAMES) {
       const child = this.children.find((candidate) => candidate.name === name);
@@ -221,7 +250,7 @@ class Supervisor {
         } else if (key === 's') {
           this.printStatus();
         } else if (key === 'h') {
-          console.log('Commands: s=status, h=help, q=quit. File changes trigger a debounced full-stack restart; SIGINT/SIGTERM cleanly stop all supervised children.');
+          this.logEvent('Commands: s=status, h=help, q=quit. File changes trigger a debounced full-stack restart; SIGINT/SIGTERM cleanly stop all supervised children.');
         }
       });
       return;
@@ -240,7 +269,7 @@ class Supervisor {
 
   private setupFileWatchers() {
     if (this.config.watch?.enabled === false) {
-      console.log('[supervisor] file watching disabled by config');
+      this.logEvent('[supervisor] file watching disabled by config');
       return;
     }
 
@@ -257,16 +286,16 @@ class Supervisor {
           this.scheduleFullRestart(`${eventType} ${relativePath}`);
         });
         watcher.on('error', (error) => {
-          console.error(`[supervisor] file watcher error for ${path.relative(this.root, watchedPath)}: ${error.message}`);
+          this.logEvent(`[supervisor] file watcher error for ${path.relative(this.root, watchedPath)}: ${error.message}`, true);
         });
         this.watchers.push(watcher);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        console.error(`[supervisor] failed to watch ${path.relative(this.root, watchedPath)}: ${message}`);
+        this.logEvent(`[supervisor] failed to watch ${path.relative(this.root, watchedPath)}: ${message}`, true);
       }
     }
 
-    console.log(`[supervisor] watching ${this.watchers.length} source/config paths for full-stack restarts`);
+    this.logEvent(`[supervisor] watching ${this.watchers.length} source/config paths for full-stack restarts`);
   }
 
   private collectWatchPaths() {
@@ -347,7 +376,7 @@ class Supervisor {
     if (this.watchDebounceTimer) {
       clearTimeout(this.watchDebounceTimer);
     } else {
-      console.log(`[supervisor] file change detected (${reason}); restarting full DMX stack after ${this.watchDebounceMs}ms debounce`);
+      this.logEvent(`[supervisor] file change detected (${reason}); restarting full DMX stack after ${this.watchDebounceMs}ms debounce`);
     }
 
     this.watchDebounceTimer = setTimeout(() => {
@@ -365,7 +394,7 @@ class Supervisor {
 
     if (this.restartingAll) {
       this.restartQueued = true;
-      console.log(`[supervisor] restart already in progress; queued another restart (${reason})`);
+      this.logEvent(`[supervisor] restart already in progress; queued another restart (${reason})`);
       return;
     }
 
@@ -374,12 +403,12 @@ class Supervisor {
       runtime = this.loadRuntimeConfig();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error(`[supervisor] config validation failed after file change; keeping current stack running: ${message}`);
+      this.logEvent(`[supervisor] config validation failed after file change; keeping current stack running: ${message}`, true);
       return;
     }
 
     this.restartingAll = true;
-    console.log(`[supervisor] restarting full DMX stack (${reason})`);
+    this.logEvent(`[supervisor] restarting full DMX stack (${reason})`);
     const oldChildren = this.children;
     for (const child of oldChildren) {
       if (child.restartTimer) {
@@ -393,7 +422,7 @@ class Supervisor {
     for (const child of this.children) {
       this.startChild(child);
     }
-    console.log(`[supervisor] full DMX stack running: ${this.children.map((child) => `${child.name} pid=${child.pid ?? 'unknown'}`).join(', ')}`);
+    this.logEvent(`[supervisor] full DMX stack running: ${this.children.map((child) => `${child.name} pid=${child.pid ?? 'unknown'}`).join(', ')}`);
     this.restartingAll = false;
 
     if (this.restartQueued) {
@@ -407,9 +436,12 @@ class Supervisor {
       return;
     }
     this.stopping = true;
-    console.log(`[supervisor] shutting down (${reason})`);
+    this.logEvent(`[supervisor] shutting down (${reason})`);
     if (this.statusTimer) {
       clearInterval(this.statusTimer);
+    }
+    if (this.dashboardTimer) {
+      clearInterval(this.dashboardTimer);
     }
     if (this.watchDebounceTimer) {
       clearTimeout(this.watchDebounceTimer);
@@ -443,7 +475,7 @@ class Supervisor {
       return Promise.resolve();
     }
 
-    console.log(`[supervisor] stopping ${child.name} pid=${child.pid}`);
+    this.logEvent(`[supervisor] stopping ${child.name} pid=${child.pid}`);
     child.status = 'stopping';
     const stopped = new Promise<void>((resolve) => {
       child.stopResolvers = child.stopResolvers ?? [];
@@ -461,7 +493,7 @@ class Supervisor {
     }
     child.killTimer = setTimeout(() => {
       if (child.process && child.pid) {
-        console.error(`[supervisor] ${child.name} did not stop within ${this.shutdownGraceMs}ms; sending SIGKILL to pid=${child.pid}`);
+        this.logEvent(`[supervisor] ${child.name} did not stop within ${this.shutdownGraceMs}ms; sending SIGKILL to pid=${child.pid}`, true);
         this.signalChild(child, 'SIGKILL');
       }
     }, this.shutdownGraceMs);
@@ -481,9 +513,106 @@ class Supervisor {
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error(`[supervisor] failed to signal ${child.name}: ${message}`);
+      this.logEvent(`[supervisor] failed to signal ${child.name}: ${message}`, true);
       return false;
     }
+  }
+
+  private logEvent(message: string, isError = false) {
+    const timestamped = `${new Date().toLocaleTimeString()} ${message}`;
+    this.recentEvents.push(timestamped);
+    this.recentEvents.splice(0, Math.max(0, this.recentEvents.length - 8));
+    if (this.dashboardEnabled) {
+      this.renderDashboard();
+      return;
+    }
+    if (isError) {
+      console.error(message);
+    } else {
+      console.log(message);
+    }
+  }
+
+  private updateDashboardState(child: ManagedChild, line: string) {
+    if (child.name !== 'sequencer') {
+      return;
+    }
+
+    const bankMatch = /^Sequence bank enabled .* active=(\S+) sequenceEnergy=(\S+) sequenceRating=(\S+) phrase=(\S+)/.exec(line);
+    if (bankMatch) {
+      this.activeSequence = bankMatch[1] ?? '-';
+      this.sequenceEnergy = bankMatch[2] ?? '-';
+      this.sequenceRating = bankMatch[3] ?? '-';
+      this.sequencePhrase = bankMatch[4] ?? '-';
+      return;
+    }
+
+    const transitionMatch = /^Sequence (\S+) -> (\S+) sequenceEnergy=(\S+) sequenceRating=(\S+) liveScore=(\S+) target=(\S+) phrase=(\S+)(?: nextSteps=(\S+) nextBeats=(\S+))?/.exec(line);
+    if (transitionMatch) {
+      this.activeSequence = transitionMatch[2] ?? '-';
+      this.sequenceEnergy = transitionMatch[3] ?? '-';
+      this.sequenceRating = transitionMatch[4] ?? '-';
+      this.liveScore = transitionMatch[5] ?? this.liveScore;
+      this.targetEnergy = transitionMatch[6] ?? this.targetEnergy;
+      this.sequencePhrase = transitionMatch[7] ?? '-';
+      this.nextChange = transitionMatch[8] && transitionMatch[9]
+        ? `${transitionMatch[8]} steps / ${transitionMatch[9]} beats`
+        : this.nextChange;
+      return;
+    }
+
+    const energyMatch = /^Energy liveScore=(\S+) target=(\S+) kick=(\S+) percussion=(\S+) lfoMotion=(\S+)(?: nextSteps=(\S+) nextBeats=(\S+))?/.exec(line);
+    if (energyMatch) {
+      this.liveScore = energyMatch[1] ?? this.liveScore;
+      this.targetEnergy = energyMatch[2] ?? this.targetEnergy;
+      this.liveDrivers = `kick=${energyMatch[3]} percussion=${energyMatch[4]} lfoMotion=${energyMatch[5]}`;
+      this.nextChange = energyMatch[6] && energyMatch[7]
+        ? `${energyMatch[6]} steps / ${energyMatch[7]} beats`
+        : this.nextChange;
+    }
+  }
+
+  private isDashboardEvent(child: ManagedChild, line: string, isError: boolean) {
+    return isError
+      || child.name === 'sequencer' && (/^Sequence /.test(line) || /^Energy /.test(line))
+      || /OSC listening|DMX universe|Open DMX|transport=|Clock transport|ERROR/.test(line);
+  }
+
+  private renderDashboard() {
+    if (!this.dashboardEnabled) {
+      return;
+    }
+
+    const rows = [
+      `DMX supervisor ${this.variantName}  ${new Date().toLocaleTimeString()}`,
+      `Bridge  ${this.variant.bridge.oscHost}:${this.variant.bridge.oscPort}  driver=${this.variant.bridge.driver.padEnd(13)} serial=${this.variant.bridge.serial ?? 'n/a'}`,
+      `Clock   ${this.variant.clock.mode.padEnd(8)} ${this.variant.clock.host}:${this.variant.clock.port} bpm=${String(this.variant.clock.bpm).padEnd(5)} steps=${this.variant.clock.steps}`,
+      `Seq     ${this.variant.sequencer.listenHost}:${this.variant.sequencer.listenPort} -> ${this.variant.sequencer.dmxHost}:${this.variant.sequencer.dmxPort} base=${this.variant.sequencer.base}`,
+      '',
+      'CHILD      STATUS       PID      RESTARTS  UPTIME   LAST',
+      ...CHILD_NAMES.map((name) => this.childStatusRow(name)),
+      '',
+      `LIVE      score=${this.liveScore} target=${this.targetEnergy} ${this.liveDrivers}`,
+      `SEQUENCE  active=${this.activeSequence} rating=${this.sequenceRating} energy=${this.sequenceEnergy} phrase=${this.sequencePhrase} nextChange=${this.nextChange}`,
+      '',
+      'RECENT',
+      ...this.recentEvents.slice(-6).map((event) => `  ${event}`),
+      '',
+      'Commands: s refresh | h help | q quit',
+    ];
+
+    const width = Math.max(100, process.stdout.columns || 120);
+    process.stdout.write(`\x1b[2J\x1b[H${rows.map((row) => row.slice(0, width)).join('\n')}`);
+  }
+
+  private childStatusRow(name: string) {
+    const child = this.children.find((candidate) => candidate.name === name);
+    if (!child) {
+      return `${name.padEnd(10)} ${'missing'.padEnd(12)}`;
+    }
+    const uptime = child.startedAt && child.pid ? `${Math.floor((Date.now() - child.startedAt) / 1000)}s` : '-';
+    const last = child.lastLines.at(-1) ?? '-';
+    return `${child.name.padEnd(10)} ${child.status.padEnd(12)} ${String(child.pid ?? '-').padEnd(8)} ${String(child.restarts).padEnd(9)} ${uptime.padEnd(8)} ${last}`;
   }
 
   private resetFileWatchers() {

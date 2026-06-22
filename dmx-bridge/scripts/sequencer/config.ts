@@ -100,6 +100,16 @@ export function validateResolved(config: SequencerConfig): void {
   assertUnit(config.kickMemoryRate, 'kickMemoryRate');
   assertNonNegative(config.kickSilenceMs, 'kickSilenceMs');
   assertNonNegative(config.startupCueMs, 'startupCueMs');
+  assertNonNegative(config.sequenceBankSize, 'sequenceBankSize');
+  assertNonNegative(config.sequenceEnergyChangeBeats, 'sequenceEnergyChangeBeats');
+  if (config.sequenceEnabled && config.sequenceBankSize < 1) {
+    throw new Error('sequenceBankSize must be >= 1 when sequenceEnabled is true');
+  }
+  for (const phraseBeats of config.sequencePhraseBeats) {
+    if (!Number.isInteger(phraseBeats) || phraseBeats < 4 || phraseBeats % 4 !== 0) {
+      throw new Error('sequencePhraseBeats entries must be multiples of 4 and at least 4');
+    }
+  }
   assertNonNegative(config.percussionSilenceMs, 'percussionSilenceMs');
   assertUnit(config.percussionAccentAmount, 'percussionAccentAmount');
   assertUnit(config.percussionAccentDecay, 'percussionAccentDecay');

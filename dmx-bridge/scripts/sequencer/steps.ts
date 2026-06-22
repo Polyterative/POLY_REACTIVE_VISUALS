@@ -20,7 +20,7 @@ function normalizeSteps(config: SequencerConfig, stepsToNormalize: HsiStep[]): H
   });
 }
 
-export function createSteps(config: SequencerConfig): HsiStep[] {
+export function createStepsForSeed(config: SequencerConfig, seed: number): HsiStep[] {
   const initialIntensity = sequenceInitialIntensity(config);
 
   if (config.diagnosticMode === 'fixed-hue') {
@@ -51,13 +51,17 @@ export function createSteps(config: SequencerConfig): HsiStep[] {
     })));
   }
 
-  const random = mulberry32(config.seed);
+  const random = mulberry32(seed);
   return normalizeSteps(config, Array.from({ length: config.stepCount }, (_, index) => ({
     index,
     intensity: initialIntensity,
     hue: clampByte(random() * 255),
     saturation: clampByte(config.minSaturation + (random() * (255 - config.minSaturation))),
   })));
+}
+
+export function createSteps(config: SequencerConfig): HsiStep[] {
+  return createStepsForSeed(config, config.seed);
 }
 
 export function createParameterLocks(config: SequencerConfig): ParameterLock[] {

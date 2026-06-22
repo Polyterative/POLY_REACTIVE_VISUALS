@@ -47,6 +47,10 @@
         "seed": 47,
         "transitionFrames": 1,
         "startupCueMs": 0,
+        "sequenceEnabled": true,
+        "sequenceBankSize": 16,
+        "sequencePhraseBeats": [8, 16, 32],
+        "sequenceEnergyChangeBeats": 32,
         "mode6Bases": [1, 8],
         "mode6Intensity": 0.1,
         "mode6MemoryRate": 0,
@@ -84,7 +88,7 @@
         "hsiBaseIntensityScale": 0.35,
         "hsiLiveKickAmount": 0.9,
         "hsiLivePercussionAmount": 0.12,
-        "quietPatterns": ["^DMX step="]
+        "quietPatterns": ["^DMX step=", "^Energy "]
       }
     },
     "dry": {
@@ -116,6 +120,10 @@
         "seed": 47,
         "transitionFrames": 1,
         "startupCueMs": 0,
+        "sequenceEnabled": true,
+        "sequenceBankSize": 16,
+        "sequencePhraseBeats": [8, 16, 32],
+        "sequenceEnergyChangeBeats": 32,
         "mode6Bases": [1, 8],
         "mode6Intensity": 0.1,
         "mode6MemoryRate": 0,
@@ -153,7 +161,7 @@
         "hsiBaseIntensityScale": 0.35,
         "hsiLiveKickAmount": 0.9,
         "hsiLivePercussionAmount": 0.12,
-        "quietPatterns": ["^DMX step="]
+        "quietPatterns": ["^DMX step=", "^Energy "]
       }
     }
   }

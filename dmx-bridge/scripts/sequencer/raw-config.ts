@@ -28,6 +28,10 @@ export interface RawSequencerConfig {
   startupCueMs?: number;
   diagnosticMode?: string;
   blackSteps?: number[];
+  sequenceEnabled?: boolean;
+  sequenceBankSize?: number;
+  sequencePhraseBeats?: number[];
+  sequenceEnergyChangeBeats?: number;
   kickAddress?: string;
   kickMemoryRate?: number;
   kickSilenceMs?: number;
@@ -145,6 +149,10 @@ export function applyDefaults(raw: RawSequencerConfig): SequencerConfig {
     startupCueMs: raw.startupCueMs ?? 0,
     diagnosticMode: raw.diagnosticMode ?? '',
     blackStepNumbers: new Set(raw.blackSteps ?? []),
+    sequenceEnabled: raw.sequenceEnabled ?? false,
+    sequenceBankSize: raw.sequenceBankSize ?? 0,
+    sequencePhraseBeats: raw.sequencePhraseBeats ?? [8, 16, 32],
+    sequenceEnergyChangeBeats: raw.sequenceEnergyChangeBeats ?? 32,
     kickAddress: raw.kickAddress ?? '/kick',
     kickMemoryRate,
     kickSilenceMs: raw.kickSilenceMs ?? 0,
