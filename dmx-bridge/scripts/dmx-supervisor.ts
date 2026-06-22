@@ -32,7 +32,7 @@ class Supervisor {
     this.config = config;
     this.variantName = variantName;
     this.variant = variant;
-    this.children = createManagedChildren(variant);
+    this.children = createManagedChildren({ root, variantName, variant });
     this.restartDelayMs = config.restart?.delayMs ?? 1500;
     this.maxRestarts = config.restart?.maxRestarts ?? 8;
     this.shutdownGraceMs = config.shutdown?.graceMs ?? 3500;
@@ -64,7 +64,7 @@ class Supervisor {
     return {
       config,
       variant,
-      children: createManagedChildren(variant),
+      children: createManagedChildren({ root: this.root, variantName: this.variantName, variant }),
       restartDelayMs: config.restart?.delayMs ?? 1500,
       maxRestarts: config.restart?.maxRestarts ?? 8,
       shutdownGraceMs: config.shutdown?.graceMs ?? 3500,

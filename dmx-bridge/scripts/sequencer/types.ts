@@ -1,4 +1,5 @@
 export type EnvelopeSampleMode = 'peak' | 'latest' | 'average';
+export type Mode6Mode = 'live' | 'forceBlack' | 'simpleFirstHalf';
 
 export interface HsiStep {
   index: number;
@@ -62,6 +63,7 @@ export interface SequencerConfig {
   hsiLivePercussionAmount: number;
   mode6Bases: number[];
   mode6ActiveStepNumbers: Set<number>;
+  mode6Mode: Mode6Mode;
   mode6Intensity: number;
   mode6MemoryRate: number;
   mode6FloorIntensity: number;
@@ -73,8 +75,6 @@ export interface SequencerConfig {
   mode6StepEffects: Map<number, number>;
   mode6RandomStepChances: Map<number, number>;
   mode6RandomEffects: number[];
-  mode6SimpleFirstHalf: boolean;
-  mode6ForceBlack: boolean;
   mode6SimpleEffect: number;
   mode6SimpleIntensity: number;
 }

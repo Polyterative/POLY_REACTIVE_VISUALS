@@ -2,3 +2,4 @@ node_modules/
 dist/
 native/open-dmx-ftdi
 *.log
+.run/

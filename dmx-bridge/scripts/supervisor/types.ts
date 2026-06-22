@@ -1,5 +1,6 @@
 import type { ChildProcessByStdio } from 'child_process';
 import type { Readable } from 'stream';
+import type { RawSequencerConfig } from '../sequencer/raw-config';
 
 export type ChildName = 'clock' | 'bridge' | 'sequencer';
 export type ChildStatus = 'stopped' | 'starting' | 'running' | 'stopping' | 'restarting' | 'exited';
@@ -33,7 +34,7 @@ export interface DMXVariantConfig {
   description?: string;
   clock: ClockConfig;
   bridge: BridgeRuntimeConfig;
-  sequencer: SequencerConfig;
+  sequencer: SequencerVariantConfig;
 }
 
 export interface ClockConfig {
@@ -55,68 +56,12 @@ export interface BridgeRuntimeConfig {
   startupCueMs?: number;
 }
 
-export interface SequencerConfig {
+export type SequencerVariantConfig = RawSequencerConfig & {
   listenHost: string;
   listenPort: number;
   dmxHost: string;
   dmxPort: number;
-  base: number;
-  steps: number;
-  intensity: number;
-  minSaturation: number;
-  seed: number;
-  transitionFrames?: number;
-  transitionIntervalMs?: number;
-  startupCueMs?: number;
-  diagnostic?: string;
-  blackSteps?: number[];
-  mode6Bases?: number[];
-  mode6ActiveSteps?: number[];
-  mode6Intensity?: number;
-  mode6MemoryRate?: number;
-  mode6FloorIntensity?: number;
-  mode6AccentAmount?: number;
-  mode6PulseMin?: number;
-  mode6PulseMax?: number;
-  mode6RetriggerSteps?: number[];
-  mode6RetriggerMs?: number;
-  mode6StepEffects?: string;
-  mode6RandomSteps?: string;
-  mode6RandomEffects?: number[];
-  mode6SimpleFirstHalf?: boolean;
-  mode6ForceBlack?: boolean;
-  mode6SimpleEffect?: number;
-  mode6SimpleIntensity?: number;
-  kickAddress?: string;
-  kickMemoryRate?: number;
-  kickSilenceMs?: number;
-  kickSampleMode?: string;
-  percussionAddress?: string;
-  percussionSilenceMs?: number;
-  percussionSampleMode?: string;
-  percussionAccentAmount?: number;
-  percussionAccentDecay?: number;
-  percussionStepOneHueLockAmount?: number;
-  parameterLockMemoryRate?: number;
-  intensitySourceSwitchBeats?: number;
-  intensitySourceBlendRate?: number;
-  intensityNormalize?: boolean;
-  lfoAddress?: string;
-  lfoHueAmount?: number;
-  lfoHueMemoryRate?: number;
-  lfoSilenceMs?: number;
-  hsiRenderFps?: number;
-  hsiIntensityAttackMs?: number;
-  hsiIntensityReleaseMs?: number;
-  hsiHueSlewMs?: number;
-  hsiSaturationSlewMs?: number;
-  hsiLiveAccentReleaseMs?: number;
-  hsiBaseIntensityScale?: number;
-  hsiLiveKickAmount?: number;
-  hsiLivePercussionAmount?: number;
-  ignorePlay?: boolean;
-  quietPatterns?: string[];
-}
+};
 
 export interface CliArgs {
   configPath: string;

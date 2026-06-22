@@ -1,258 +1,183 @@
-import type { EnvelopeSampleMode, SequencerConfig } from './types';
+import { FlagReader } from '../../src/common/cli';
+import {
+  applyDefaults,
+  loadRawSequencerConfig,
+  parseByteList,
+  parsePositiveIntegerList,
+  validateRawSequencerConfig,
+  type RawSequencerConfig,
+} from './raw-config';
+import type { EnvelopeSampleMode, Mode6Mode, SequencerConfig } from './types';
 
-function getNumberFlag(argv: string[], name: string, defaultValue: number) {
-  const index = argv.indexOf(name);
-  if (index === -1) {
-    return defaultValue;
-  }
-
-  const value = Number(argv[index + 1]);
-  if (!Number.isFinite(value)) {
-    throw new Error(`Expected numeric value after ${name}`);
-  }
-
-  return value;
+function parseEnvelopeMode(reader: FlagReader, flag: string, fallback: EnvelopeSampleMode) {
+  return reader.enum<EnvelopeSampleMode>(flag, ['peak', 'latest', 'average'], fallback);
 }
 
-function getStringFlag(argv: string[], name: string, defaultValue: string) {
-  const index = argv.indexOf(name);
-  if (index === -1) {
-    return defaultValue;
+function parseMode6Mode(reader: FlagReader): Mode6Mode | undefined {
+  if (reader.has('--mode6-force-black')) {
+    return 'forceBlack';
   }
-
-  const value = argv[index + 1];
-  if (!value || value.startsWith('--')) {
-    throw new Error(`Expected value after ${name}`);
+  if (reader.has('--mode6-simple-first-half')) {
+    return 'simpleFirstHalf';
   }
-
-  return value;
+  const explicit = reader.string('--mode6-mode');
+  if (!explicit) {
+    return undefined;
+  }
+  return reader.enum<Mode6Mode>('--mode6-mode', ['live', 'forceBlack', 'simpleFirstHalf'], 'live');
 }
 
-function getEnvelopeSampleModeFlag(argv: string[], name: string, defaultValue: EnvelopeSampleMode): EnvelopeSampleMode {
-  const value = getStringFlag(argv, name, defaultValue);
-  if (value !== 'peak' && value !== 'latest' && value !== 'average') {
-    throw new Error(`${name} must be "peak", "latest", or "average"`);
-  }
-  return value;
+function rawConfigFromCli(argv: readonly string[]): RawSequencerConfig {
+  const reader = new FlagReader(argv);
+  const kickMemoryRate = reader.number('--kick-memory-rate', 0);
+  const percussionAccentAmount = reader.number('--percussion-accent-amount', 0);
+  const hsiIntensityReleaseMs = reader.number('--hsi-intensity-release-ms', 180);
+  const mode6Intensity = reader.number('--mode6-intensity', 0.10);
+
+  return {
+    listenHost: reader.positionalAt(0, '127.0.0.1'),
+    listenPort: reader.positionalNumberAt(1, 9101),
+    dmxHost: reader.positionalAt(2, '127.0.0.1'),
+    dmxPort: reader.positionalNumberAt(3, 9000),
+    base: reader.positionalNumberAt(4, 15),
+    stepCount: reader.positionalNumberAt(5, 4),
+    stepIntensity: reader.positionalNumberAt(6, 0.03),
+    minSaturation: reader.positionalNumberAt(7, 200),
+    seed: reader.positionalNumberAt(8, 0),
+    ignorePlayState: reader.has('--ignore-play'),
+    transitionFrames: reader.number('--transition-frames', 6),
+    transitionIntervalMs: reader.number('--transition-interval-ms', 40),
+    startupCueMs: reader.number('--startup-cue-ms', 0),
+    diagnosticMode: reader.string('--diagnostic', ''),
+    blackSteps: parsePositiveIntegerList(reader.string('--black-steps', '')),
+    kickAddress: reader.string('--kick-address', '/kick'),
+    kickMemoryRate,
+    kickSilenceMs: reader.number('--kick-silence-ms', 0),
+    kickSampleMode: parseEnvelopeMode(reader, '--kick-sample-mode', 'peak'),
+    percussionAddress: reader.string('--percussion-address', '/percussion'),
+    percussionSilenceMs: reader.number('--percussion-silence-ms', 0),
+    percussionSampleMode: parseEnvelopeMode(reader, '--percussion-sample-mode', 'peak'),
+    percussionAccentAmount,
+    percussionAccentDecay: reader.number('--percussion-accent-decay', 0.55),
+    percussionStepOneHueLockAmount: reader.number('--percussion-step-one-hue-lock-amount', 0),
+    parameterLockMemoryRate: reader.number('--parameter-lock-memory-rate', kickMemoryRate),
+    intensitySourceSwitchBeats: reader.number('--intensity-source-switch-beats', 8),
+    intensitySourceBlendRate: reader.number('--intensity-source-blend-rate', 0.5),
+    intensityNormalize: reader.has('--intensity-normalize'),
+    lfoAddress: reader.string('--lfo-address', '/lfo/1'),
+    lfoHueAmount: reader.number('--lfo-hue-amount', 0),
+    lfoHueMemoryRate: reader.number('--lfo-hue-memory-rate', kickMemoryRate),
+    lfoSilenceMs: reader.number('--lfo-silence-ms', 0),
+    hsiRenderFps: reader.number('--hsi-render-fps', 0),
+    hsiIntensityAttackMs: reader.number('--hsi-intensity-attack-ms', 35),
+    hsiIntensityReleaseMs,
+    hsiHueSlewMs: reader.number('--hsi-hue-slew-ms', 180),
+    hsiSaturationSlewMs: reader.number('--hsi-saturation-slew-ms', 120),
+    hsiLiveAccentReleaseMs: reader.number('--hsi-live-accent-release-ms', hsiIntensityReleaseMs),
+    hsiBaseIntensityScale: reader.number('--hsi-base-intensity-scale', 1),
+    hsiLiveKickAmount: reader.number('--hsi-live-kick-amount', 0),
+    hsiLivePercussionAmount: reader.number('--hsi-live-percussion-amount', percussionAccentAmount),
+    mode6Bases: parsePositiveIntegerList(reader.string('--mode6-bases', '')),
+    mode6ActiveSteps: parsePositiveIntegerList(reader.string('--mode6-active-steps', '')),
+    mode6Mode: parseMode6Mode(reader),
+    mode6Intensity,
+    mode6MemoryRate: reader.number('--mode6-memory-rate', kickMemoryRate),
+    mode6FloorIntensity: reader.number('--mode6-floor-intensity', 0.015),
+    mode6AccentAmount: reader.number('--mode6-accent-amount', 0.45),
+    mode6PulseMin: reader.number('--mode6-pulse-min', 38),
+    mode6PulseMax: reader.number('--mode6-pulse-max', 110),
+    mode6RetriggerSteps: parsePositiveIntegerList(reader.string('--mode6-retrigger-steps', '1')),
+    mode6RetriggerMs: reader.number('--mode6-retrigger-ms', 150),
+    mode6StepEffects: reader.string('--mode6-step-effects', ''),
+    mode6RandomSteps: reader.string('--mode6-random-steps', ''),
+    mode6RandomEffects: parseByteList(reader.string('--mode6-random-effects', '0,10,20,30,40,60,70,80')),
+    mode6SimpleEffect: reader.number('--mode6-simple-effect', 70),
+    mode6SimpleIntensity: reader.number('--mode6-simple-intensity', mode6Intensity),
+  };
 }
 
-function parsePositiveIntegerList(value: string) {
-  const values: number[] = [];
-  if (!value) {
-    return values;
-  }
-
-  for (const segment of value.split(',')) {
-    const parsedValue = Number(segment.trim());
-    if (!Number.isInteger(parsedValue) || parsedValue < 1) {
-      throw new Error(`Expected ${value} to be a comma-separated list of positive integers`);
-    }
-    values.push(parsedValue);
-  }
-
-  return values;
-}
-
-function parseByteList(value: string) {
-  const values: number[] = [];
-  if (!value) {
-    return values;
-  }
-
-  for (const segment of value.split(',')) {
-    const parsedValue = Number(segment.trim());
-    if (!Number.isInteger(parsedValue) || parsedValue < 0 || parsedValue > 255) {
-      throw new Error(`Expected ${value} to be a comma-separated list of 0-255 integers`);
-    }
-    values.push(parsedValue);
-  }
-
-  return values;
-}
-
-function parseStepNumberSet(value: string) {
-  return new Set(parsePositiveIntegerList(value));
-}
-
-function parseStepChanceMap(value: string) {
-  const stepChances = new Map<number, number>();
-  if (!value) {
-    return stepChances;
-  }
-
-  for (const segment of value.split(',')) {
-    const [stepSegment, chanceSegment] = segment.split(':');
-    const step = Number(stepSegment?.trim());
-    const chance = Number(chanceSegment?.trim());
-    if (!Number.isInteger(step) || step < 1 || !Number.isFinite(chance) || chance < 0 || chance > 1) {
-      throw new Error(`Expected ${value} to be a comma-separated list like 4:0.2,5:0.2`);
-    }
-    stepChances.set(step, chance);
-  }
-
-  return stepChances;
-}
-
-function parseStepEffectMap(value: string) {
-  const stepEffects = new Map<number, number>();
-  if (!value) {
-    return stepEffects;
-  }
-
-  for (const segment of value.split(',')) {
-    const [stepSegment, effectSegment] = segment.split(':');
-    const step = Number(stepSegment?.trim());
-    const effect = Number(effectSegment?.trim());
-    if (!Number.isInteger(step) || step < 1 || !Number.isFinite(effect) || effect < 0 || effect > 255) {
-      throw new Error(`Expected ${value} to be a comma-separated list like 1:10,5:80`);
-    }
-    stepEffects.set(step, Math.round(effect));
-  }
-
-  return stepEffects;
-}
-
-function assertUnit(value: number, flag: string) {
-  if (value < 0 || value > 1) {
-    throw new Error(`${flag} must be between 0 and 1`);
-  }
-}
-
-function assertNonNegative(value: number, flag: string) {
-  if (value < 0) {
-    throw new Error(`${flag} must be greater than or equal to 0`);
-  }
-}
-
-function validateConfig(config: SequencerConfig) {
-  assertUnit(config.kickMemoryRate, '--kick-memory-rate');
-  assertNonNegative(config.kickSilenceMs, '--kick-silence-ms');
-  assertNonNegative(config.startupCueMs, '--startup-cue-ms');
-  assertNonNegative(config.percussionSilenceMs, '--percussion-silence-ms');
-  assertUnit(config.percussionAccentAmount, '--percussion-accent-amount');
-  assertUnit(config.percussionAccentDecay, '--percussion-accent-decay');
-  assertUnit(config.percussionStepOneHueLockAmount, '--percussion-step-one-hue-lock-amount');
-  assertUnit(config.parameterLockMemoryRate, '--parameter-lock-memory-rate');
+export function validateResolved(config: SequencerConfig): void {
+  assertUnit(config.kickMemoryRate, 'kickMemoryRate');
+  assertNonNegative(config.kickSilenceMs, 'kickSilenceMs');
+  assertNonNegative(config.startupCueMs, 'startupCueMs');
+  assertNonNegative(config.percussionSilenceMs, 'percussionSilenceMs');
+  assertUnit(config.percussionAccentAmount, 'percussionAccentAmount');
+  assertUnit(config.percussionAccentDecay, 'percussionAccentDecay');
+  assertUnit(config.percussionStepOneHueLockAmount, 'percussionStepOneHueLockAmount');
+  assertUnit(config.parameterLockMemoryRate, 'parameterLockMemoryRate');
   if (config.intensitySourceSwitchBeats <= 0) {
-    throw new Error('--intensity-source-switch-beats must be greater than 0');
+    throw new Error('intensitySourceSwitchBeats must be greater than 0');
   }
-  assertUnit(config.intensitySourceBlendRate, '--intensity-source-blend-rate');
-  assertUnit(config.lfoHueAmount, '--lfo-hue-amount');
-  assertUnit(config.lfoHueMemoryRate, '--lfo-hue-memory-rate');
-  assertNonNegative(config.lfoSilenceMs, '--lfo-silence-ms');
-  assertNonNegative(config.hsiRenderFps, '--hsi-render-fps');
-  assertNonNegative(config.hsiIntensityAttackMs, '--hsi-intensity-attack-ms');
-  assertNonNegative(config.hsiIntensityReleaseMs, '--hsi-intensity-release-ms');
-  assertNonNegative(config.hsiHueSlewMs, '--hsi-hue-slew-ms');
-  assertNonNegative(config.hsiSaturationSlewMs, '--hsi-saturation-slew-ms');
-  assertNonNegative(config.hsiLiveAccentReleaseMs, '--hsi-live-accent-release-ms');
-  assertUnit(config.hsiBaseIntensityScale, '--hsi-base-intensity-scale');
-  assertUnit(config.hsiLiveKickAmount, '--hsi-live-kick-amount');
-  assertUnit(config.hsiLivePercussionAmount, '--hsi-live-percussion-amount');
-  assertUnit(config.mode6Intensity, '--mode6-intensity');
-  assertUnit(config.mode6MemoryRate, '--mode6-memory-rate');
-  assertUnit(config.mode6FloorIntensity, '--mode6-floor-intensity');
+  assertUnit(config.intensitySourceBlendRate, 'intensitySourceBlendRate');
+  assertUnit(config.lfoHueAmount, 'lfoHueAmount');
+  assertUnit(config.lfoHueMemoryRate, 'lfoHueMemoryRate');
+  assertNonNegative(config.lfoSilenceMs, 'lfoSilenceMs');
+  assertNonNegative(config.hsiRenderFps, 'hsiRenderFps');
+  assertNonNegative(config.hsiIntensityAttackMs, 'hsiIntensityAttackMs');
+  assertNonNegative(config.hsiIntensityReleaseMs, 'hsiIntensityReleaseMs');
+  assertNonNegative(config.hsiHueSlewMs, 'hsiHueSlewMs');
+  assertNonNegative(config.hsiSaturationSlewMs, 'hsiSaturationSlewMs');
+  assertNonNegative(config.hsiLiveAccentReleaseMs, 'hsiLiveAccentReleaseMs');
+  assertUnit(config.hsiBaseIntensityScale, 'hsiBaseIntensityScale');
+  assertUnit(config.hsiLiveKickAmount, 'hsiLiveKickAmount');
+  assertUnit(config.hsiLivePercussionAmount, 'hsiLivePercussionAmount');
+  assertUnit(config.mode6Intensity, 'mode6Intensity');
+  assertUnit(config.mode6MemoryRate, 'mode6MemoryRate');
+  assertUnit(config.mode6FloorIntensity, 'mode6FloorIntensity');
   if (config.mode6FloorIntensity > config.mode6Intensity) {
-    throw new Error('--mode6-floor-intensity must be less than or equal to --mode6-intensity');
+    throw new Error('mode6FloorIntensity must be <= mode6Intensity');
   }
-  assertUnit(config.mode6AccentAmount, '--mode6-accent-amount');
-  if (config.mode6PulseMin < 0 || config.mode6PulseMin > 255) {
-    throw new Error('--mode6-pulse-min must be between 0 and 255');
-  }
-  if (config.mode6PulseMax < 0 || config.mode6PulseMax > 255) {
-    throw new Error('--mode6-pulse-max must be between 0 and 255');
-  }
+  assertUnit(config.mode6AccentAmount, 'mode6AccentAmount');
+  assertByte(config.mode6PulseMin, 'mode6PulseMin');
+  assertByte(config.mode6PulseMax, 'mode6PulseMax');
   if (config.mode6PulseMin > config.mode6PulseMax) {
-    throw new Error('--mode6-pulse-min must be less than or equal to --mode6-pulse-max');
+    throw new Error('mode6PulseMin must be <= mode6PulseMax');
   }
-  assertNonNegative(config.mode6RetriggerMs, '--mode6-retrigger-ms');
-  if (config.mode6SimpleEffect < 0 || config.mode6SimpleEffect > 255) {
-    throw new Error('--mode6-simple-effect must be between 0 and 255');
-  }
-  assertUnit(config.mode6SimpleIntensity, '--mode6-simple-intensity');
+  assertNonNegative(config.mode6RetriggerMs, 'mode6RetriggerMs');
+  assertByte(config.mode6SimpleEffect, 'mode6SimpleEffect');
+  assertUnit(config.mode6SimpleIntensity, 'mode6SimpleIntensity');
 
   for (const step of config.mode6StepEffects.keys()) {
     if (step > config.stepCount) {
-      throw new Error(`--mode6-step-effects contains step ${step}, but step count is ${config.stepCount}`);
+      throw new Error(`mode6StepEffects has step ${step}, but stepCount is ${config.stepCount}`);
     }
   }
   for (const step of config.mode6RandomStepChances.keys()) {
     if (step > config.stepCount) {
-      throw new Error(`--mode6-random-steps contains step ${step}, but step count is ${config.stepCount}`);
+      throw new Error(`mode6RandomSteps has step ${step}, but stepCount is ${config.stepCount}`);
     }
   }
   if (config.mode6RandomStepChances.size > 0 && config.mode6RandomEffects.length === 0) {
-    throw new Error('--mode6-random-effects must include at least one effect when --mode6-random-steps is set');
+    throw new Error('mode6RandomEffects must include at least one effect when mode6RandomSteps is set');
   }
 }
 
-export function parseSequencerConfig(argv = process.argv): SequencerConfig {
-  const mode6Intensity = getNumberFlag(argv, '--mode6-intensity', 0.10);
-  const kickMemoryRate = getNumberFlag(argv, '--kick-memory-rate', 0);
-  const percussionAccentAmount = getNumberFlag(argv, '--percussion-accent-amount', 0);
-  const hsiIntensityReleaseMs = getNumberFlag(argv, '--hsi-intensity-release-ms', 180);
-  const config: SequencerConfig = {
-    listenHost: argv[2] || '127.0.0.1',
-    listenPort: Number(argv[3] || 9101),
-    dmxHost: argv[4] || '127.0.0.1',
-    dmxPort: Number(argv[5] || 9000),
-    base: Number(argv[6] || 15),
-    stepCount: Number(argv[7] || 4),
-    stepIntensity: Number(argv[8] || 0.03),
-    minSaturation: Number(argv[9] || 200),
-    seed: Number(argv[10] || 0),
-    ignorePlayState: argv.includes('--ignore-play'),
-    transitionFrames: getNumberFlag(argv, '--transition-frames', 6),
-    transitionIntervalMs: getNumberFlag(argv, '--transition-interval-ms', 40),
-    startupCueMs: getNumberFlag(argv, '--startup-cue-ms', 0),
-    diagnosticMode: getStringFlag(argv, '--diagnostic', ''),
-    blackStepNumbers: parseStepNumberSet(getStringFlag(argv, '--black-steps', '')),
-    kickAddress: getStringFlag(argv, '--kick-address', '/kick'),
-    kickMemoryRate,
-    kickSilenceMs: getNumberFlag(argv, '--kick-silence-ms', 0),
-    kickSampleMode: getEnvelopeSampleModeFlag(argv, '--kick-sample-mode', 'peak'),
-    percussionAddress: getStringFlag(argv, '--percussion-address', '/percussion'),
-    percussionSilenceMs: getNumberFlag(argv, '--percussion-silence-ms', 0),
-    percussionSampleMode: getEnvelopeSampleModeFlag(argv, '--percussion-sample-mode', 'peak'),
-    percussionAccentAmount,
-    percussionAccentDecay: getNumberFlag(argv, '--percussion-accent-decay', 0.55),
-    percussionStepOneHueLockAmount: getNumberFlag(argv, '--percussion-step-one-hue-lock-amount', 0),
-    parameterLockMemoryRate: getNumberFlag(argv, '--parameter-lock-memory-rate', kickMemoryRate),
-    intensitySourceSwitchBeats: getNumberFlag(argv, '--intensity-source-switch-beats', 8),
-    intensitySourceBlendRate: getNumberFlag(argv, '--intensity-source-blend-rate', 0.5),
-    intensityNormalize: argv.includes('--intensity-normalize'),
-    lfoAddress: getStringFlag(argv, '--lfo-address', '/lfo/1'),
-    lfoHueAmount: getNumberFlag(argv, '--lfo-hue-amount', 0),
-    lfoHueMemoryRate: getNumberFlag(argv, '--lfo-hue-memory-rate', kickMemoryRate),
-    lfoSilenceMs: getNumberFlag(argv, '--lfo-silence-ms', 0),
-    hsiRenderFps: getNumberFlag(argv, '--hsi-render-fps', 0),
-    hsiIntensityAttackMs: getNumberFlag(argv, '--hsi-intensity-attack-ms', 35),
-    hsiIntensityReleaseMs,
-    hsiHueSlewMs: getNumberFlag(argv, '--hsi-hue-slew-ms', 180),
-    hsiSaturationSlewMs: getNumberFlag(argv, '--hsi-saturation-slew-ms', 120),
-    hsiLiveAccentReleaseMs: getNumberFlag(argv, '--hsi-live-accent-release-ms', hsiIntensityReleaseMs),
-    hsiBaseIntensityScale: getNumberFlag(argv, '--hsi-base-intensity-scale', 1),
-    hsiLiveKickAmount: getNumberFlag(argv, '--hsi-live-kick-amount', 0),
-    hsiLivePercussionAmount: getNumberFlag(argv, '--hsi-live-percussion-amount', percussionAccentAmount),
-    mode6Bases: parsePositiveIntegerList(getStringFlag(argv, '--mode6-bases', '')),
-    mode6ActiveStepNumbers: parseStepNumberSet(getStringFlag(argv, '--mode6-active-steps', '')),
-    mode6Intensity,
-    mode6MemoryRate: getNumberFlag(argv, '--mode6-memory-rate', kickMemoryRate),
-    mode6FloorIntensity: getNumberFlag(argv, '--mode6-floor-intensity', 0.015),
-    mode6AccentAmount: getNumberFlag(argv, '--mode6-accent-amount', 0.45),
-    mode6PulseMin: getNumberFlag(argv, '--mode6-pulse-min', 38),
-    mode6PulseMax: getNumberFlag(argv, '--mode6-pulse-max', 110),
-    mode6RetriggerStepNumbers: parseStepNumberSet(getStringFlag(argv, '--mode6-retrigger-steps', '1')),
-    mode6RetriggerMs: getNumberFlag(argv, '--mode6-retrigger-ms', 150),
-    mode6StepEffects: parseStepEffectMap(getStringFlag(argv, '--mode6-step-effects', '')),
-    mode6RandomStepChances: parseStepChanceMap(getStringFlag(argv, '--mode6-random-steps', '')),
-    mode6RandomEffects: parseByteList(getStringFlag(argv, '--mode6-random-effects', '0,10,20,30,40,60,70,80')),
-    mode6SimpleFirstHalf: argv.includes('--mode6-simple-first-half'),
-    mode6ForceBlack: argv.includes('--mode6-force-black'),
-    mode6SimpleEffect: getNumberFlag(argv, '--mode6-simple-effect', 70),
-    mode6SimpleIntensity: getNumberFlag(argv, '--mode6-simple-intensity', mode6Intensity),
-  };
+function assertUnit(value: number, name: string) {
+  if (value < 0 || value > 1) {
+    throw new Error(`${name} must be between 0 and 1`);
+  }
+}
 
-  validateConfig(config);
+function assertNonNegative(value: number, name: string) {
+  if (value < 0) {
+    throw new Error(`${name} must be >= 0`);
+  }
+}
+
+function assertByte(value: number, name: string) {
+  if (value < 0 || value > 255) {
+    throw new Error(`${name} must be between 0 and 255`);
+  }
+}
+
+export function parseSequencerConfig(argv: readonly string[] = process.argv): SequencerConfig {
+  const reader = new FlagReader(argv);
+  const configJsonPath = reader.string('--config-json');
+  const raw = configJsonPath ? loadRawSequencerConfig(configJsonPath) : rawConfigFromCli(argv);
+  validateRawSequencerConfig(raw);
+  const config = applyDefaults(raw);
+  validateResolved(config);
   return config;
 }
+
+export type { RawSequencerConfig };

@@ -1,3 +1,4 @@
+import { dmxBlock, dmxPatchToOscArgs, type DmxPatch } from '../../src/common/dmx';
 import { clampByte, clampUnit, interpolateHue, lerp, smoothingAmount, toDMXIntensity } from './math';
 import type { HsiStep, SequencerConfig } from './types';
 
@@ -6,22 +7,14 @@ export function hsiValuesFor(
   step: HsiStep,
   kickEnvelope: number,
   percussionAccent: number,
-) {
+) : DmxPatch {
   const memoryIntensity = config.kickMemoryRate > 0 ? step.intensity : step.intensity * kickEnvelope;
   const outputIntensity = clampUnit(memoryIntensity + (percussionAccent * config.percussionAccentAmount * config.stepIntensity));
-  return [
-    config.base, toDMXIntensity(outputIntensity),
-    config.base + 1, step.hue,
-    config.base + 2, step.saturation,
-  ];
+  return dmxBlock(config.base, [toDMXIntensity(outputIntensity), step.hue, step.saturation]);
 }
 
-function hsiOnlyValuesFor(config: SequencerConfig, step: HsiStep) {
-  return [
-    config.base, toDMXIntensity(step.intensity),
-    config.base + 1, step.hue,
-    config.base + 2, step.saturation,
-  ];
+function hsiOnlyValuesFor(config: SequencerConfig, step: HsiStep): DmxPatch {
+  return dmxBlock(config.base, [toDMXIntensity(step.intensity), step.hue, step.saturation]);
 }
 
 export class HsiRenderer {
@@ -35,7 +28,7 @@ export class HsiRenderer {
 
   constructor(
     private readonly config: SequencerConfig,
-    private readonly sendValues: (values: number[]) => void,
+    private readonly sendValues: (values: DmxPatch) => void,
     private readonly isTransportHeld: () => boolean,
     private readonly getKickEnvelope: () => number,
   ) {}
@@ -148,7 +141,7 @@ export class HsiRenderer {
 
   private sendRenderedStep(step: HsiStep) {
     const values = hsiOnlyValuesFor(this.config, step);
-    const packet = values.join(',');
+    const packet = dmxPatchToOscArgs(values).join(',');
     if (packet === this.lastPacket) {
       return;
     }

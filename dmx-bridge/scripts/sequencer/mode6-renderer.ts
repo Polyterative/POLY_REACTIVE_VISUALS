@@ -1,3 +1,4 @@
+import { dmxBlock, mergeDmxPatches, type DmxPatch } from '../../src/common/dmx';
 import { clampByte, clampUnit, lerp, toDMXIntensity } from './math';
 import type { HsiStep, SequencerConfig } from './types';
 
@@ -28,30 +29,20 @@ export class Mode6Renderer {
     private readonly getLiveState: () => { kickEnvelope: number; percussionAccent: number; lfoValue: number },
   ) {}
 
-  blackoutValues() {
-    return this.config.mode6Bases.flatMap((mode6Base) => [
-      mode6Base, 0,
-      mode6Base + 1, 0,
-      mode6Base + 2, 0,
-      mode6Base + 3, 0,
-      mode6Base + 4, 0,
-      mode6Base + 5, 0,
-      mode6Base + 6, 0,
-    ]);
+  blackoutValues(): DmxPatch {
+    return mergeDmxPatches(...this.config.mode6Bases.map((mode6Base) => dmxBlock(mode6Base, [0, 0, 0, 0, 0, 0, 0])));
   }
 
-  runValues(runValue: number) {
-    return this.config.mode6Bases.flatMap((mode6Base) => [
-      mode6Base + 1, runValue,
-    ]);
+  runValues(runValue: number): DmxPatch {
+    return this.config.mode6Bases.map((mode6Base) => [mode6Base + 1, runValue] as const);
   }
 
   shouldRetrigger(step: HsiStep) {
-    if (this.config.mode6ForceBlack) {
+    if (this.config.mode6Mode === 'forceBlack') {
       return false;
     }
 
-    if (this.config.mode6SimpleFirstHalf) {
+    if (this.config.mode6Mode === 'simpleFirstHalf') {
       return this.config.mode6Bases.length > 0 && step.index === 0;
     }
 
@@ -88,16 +79,16 @@ export class Mode6Renderer {
     console.log(`Mode 6 random step ${stepNumber}: effect=${effect} roll=${roll.toFixed(2)} chance=${chance}`);
   }
 
-  valuesFor(step: HsiStep, runValue = 0) {
+  valuesFor(step: HsiStep, runValue = 0): DmxPatch {
     if (this.config.mode6Bases.length === 0) {
       return [];
     }
 
-    if (this.config.mode6ForceBlack) {
+    if (this.config.mode6Mode === 'forceBlack') {
       return this.blackoutValues();
     }
 
-    if (this.config.mode6SimpleFirstHalf) {
+    if (this.config.mode6Mode === 'simpleFirstHalf') {
       return this.simpleFirstHalfValuesFor(step, runValue);
     }
 
@@ -118,19 +109,19 @@ export class Mode6Renderer {
     const mode6Select = this.selectForStep(step);
     const mode6Params = this.paramsFor(mode6Select, pulseShape, mode6Hue);
 
-    return this.config.mode6Bases.flatMap((mode6Base) => [
-      mode6Base, toDMXIntensity(outputMode6Intensity),
-      mode6Base + 1, runValue,
-      mode6Base + 2, mode6Select,
-      mode6Base + 3, mode6Params[0],
-      mode6Base + 4, mode6Params[1],
-      mode6Base + 5, mode6Params[2],
-      mode6Base + 6, mode6Params[3],
-    ]);
+    return mergeDmxPatches(...this.config.mode6Bases.map((mode6Base) => dmxBlock(mode6Base, [
+      toDMXIntensity(outputMode6Intensity),
+      runValue,
+      mode6Select,
+      mode6Params[0],
+      mode6Params[1],
+      mode6Params[2],
+      mode6Params[3],
+    ])));
   }
 
   markStepComplete(step: HsiStep) {
-    if (this.config.mode6Bases.length > 0 && !this.config.mode6ForceBlack && !this.config.mode6SimpleFirstHalf) {
+    if (this.config.mode6Bases.length > 0 && this.config.mode6Mode === 'live') {
       this.blackoutLatched = !this.isActiveStep(step);
     }
   }
@@ -144,7 +135,7 @@ export class Mode6Renderer {
   }
 
   scheduleRunReset(sendRunValue: (runValue: number) => void) {
-    if (this.config.mode6ForceBlack || this.config.mode6SimpleFirstHalf) {
+    if (this.config.mode6Mode !== 'live') {
       return;
     }
 
@@ -184,36 +175,38 @@ export class Mode6Renderer {
     return MODE6_PRESET_PARAMS[select] ?? [pulseShape, hue, MODE6_STATIC_PARAMS[2], MODE6_STATIC_PARAMS[3]];
   }
 
-  private simpleFirstHalfValuesFor(step: HsiStep, runValue = 0) {
+  private simpleFirstHalfValuesFor(step: HsiStep, runValue = 0): DmxPatch {
     const firstBase = this.config.mode6Bases[0];
-    if (!firstBase) {
+    if (firstBase === undefined) {
       return [];
     }
 
     const active = step.index < Math.ceil(this.steps.length / 2);
     const activeParams = this.paramsFor(this.config.mode6SimpleEffect, this.config.mode6PulseMax, 0);
-    const values = [
-      firstBase, active ? toDMXIntensity(this.config.mode6SimpleIntensity) : 0,
-      firstBase + 1, active ? runValue : 0,
-      firstBase + 2, this.config.mode6SimpleEffect,
-      firstBase + 3, activeParams[0],
-      firstBase + 4, activeParams[1],
-      firstBase + 5, activeParams[2],
-      firstBase + 6, activeParams[3],
+    const patches: DmxPatch[] = [
+      dmxBlock(firstBase, [
+        active ? toDMXIntensity(this.config.mode6SimpleIntensity) : 0,
+        active ? runValue : 0,
+        this.config.mode6SimpleEffect,
+        activeParams[0],
+        activeParams[1],
+        activeParams[2],
+        activeParams[3],
+      ]),
     ];
 
     for (const mode6Base of this.config.mode6Bases.slice(1)) {
-      values.push(
-        mode6Base, 0,
-        mode6Base + 1, 0,
-        mode6Base + 2, this.config.mode6SimpleEffect,
-        mode6Base + 3, activeParams[0],
-        mode6Base + 4, activeParams[1],
-        mode6Base + 5, activeParams[2],
-        mode6Base + 6, activeParams[3],
-      );
+      patches.push(dmxBlock(mode6Base, [
+        0,
+        0,
+        this.config.mode6SimpleEffect,
+        activeParams[0],
+        activeParams[1],
+        activeParams[2],
+        activeParams[3],
+      ]));
     }
 
-    return values;
+    return mergeDmxPatches(...patches);
   }
 }
