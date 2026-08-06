@@ -31,6 +31,8 @@ function rawConfigFromCli(argv: readonly string[]): RawSequencerConfig {
   const reader = new FlagReader(argv);
   const kickMemoryRate = reader.number('--kick-memory-rate', 0);
   const percussionAccentAmount = reader.number('--percussion-accent-amount', 0);
+  // NOTE: the hsi*Ms defaults below (attack/release/slew) have no confirmed
+  // rationale in code/history — see "Hardcoded timing constants" in AGENTS.md.
   const hsiIntensityReleaseMs = reader.number('--hsi-intensity-release-ms', 180);
   const mode6Intensity = reader.number('--mode6-intensity', 0.10);
 
